@@ -1,10 +1,12 @@
 // src/composables/useSyncPlayback.ts
-// 多设备同步播放核心（SSE + REST，派对模式：所有设备同步出声，任意设备可控）：
-// - 订阅后端 SSE 广播，把远端会话状态应用到本地 player store 与 <audio>
-// - 本地操作经 player store 的 syncAdapter 回调提交到后端，广播给其他设备
-// - 进度对齐：期望进度 = position + (服务器当前时间 - position_at)，
-//   周期性漂移检查，偏差超过阈值才 seek，避免频繁打断播放
-// - leader（最早上线的设备）负责切歌推进，掉线由服务器即时重选并广播 roster
+// 多设备同步播放核心（方案一：NTP 校时 + 预约时刻同时起播/暂停 + 每 2.5s 单次温和追平）：
+// - 通过 /api/playback/time/ 做 NTP 往返采样（取最小 RTT 中位数），将各设备时钟对齐到 ±1~3ms
+// - 多设备在线时，播放/暂停指令携带未来预约时刻（position_at > serverNow）：
+//   所有设备（含发起端）提前 seek 到位，倒计时至同一服务器毫秒时刻齐刷刷出声或暂停
+// - 播放过程中每 2.5 秒检查一次漂移：
+//   * <35ms 不动，保持 1.0x（不反复改速、不触发浏览器重采样抖动）
+//   * 35ms~350ms 单次温和变速（1.03x/0.97x）精准追平后自动归 1.0x
+//   * >350ms 直接 seek 瞬拉（并补偿少量 seek 耗时）
 import { ref } from 'vue'
 import request from '../api'
 import { usePlayerStore } from '../stores/player'
@@ -12,49 +14,46 @@ import { getStreamUrl, trackFingerprint } from '../utils/streamUrl'
 
 const SYNC_ENABLED_KEY = 'nasmusic_sync_enabled'
 const CLIENT_ID_KEY = 'nasmusic_sync_client_id'
-// 传输事件携带的是权威进度，对齐容忍更小
-const TRANSPORT_ALIGN_THRESHOLD = 0.15
-// ---------- 变速平滑同步参数 ----------
-// 不用 seek 硬拉进度（有跳变/咔哒声），而是微调 playbackRate 平滑追赶：
-// - 偏差在死区内 → 原速播放
-// - 偏差超出死区 → rate = 1 + drift/2（目标约 2 秒追平），限幅 ±rate_max
-// - 偏差 > SEEK_THRESHOLD → 仍用 seek 兜底拉回，残余交给变速收尾
-// 曲目刚加载的收敛窗口内用更激进的参数（快速捏平各端起播缓冲差异）
-const SEEK_THRESHOLD = 1.0        // 偏差超过该值（秒）直接 seek 兜底
-const RATE_MAX_STEADY = 0.04      // 稳态变速上限 ±4%（听感不可辨）
-const DEADZONE_STEADY = 0.08      // 稳态死区：偏差 <80ms 不纠正
-const RATE_MAX_CONVERGE = 0.08    // 收敛期变速上限 ±8%
-const DEADZONE_CONVERGE = 0.03    // 收敛期死区 30ms
-const CONVERGE_WINDOW = 3000      // 收敛窗口时长（毫秒）
-const CORRECT_INTERVAL = 250      // 纠正循环周期（毫秒）：统一高频，稳态靠死区放宽
 
-// ===== 模块级单例状态（多组件共享同一实例）=====
+// ---------- 同步参数 ----------
+const DRIFT_CHECK_INTERVAL = 2500   // 播放中每 2.5 秒检查一次同步
+const DEADZONE = 0.035              // 35ms 以内不纠偏，保持原速稳定播放
+const SEEK_THRESHOLD = 0.35         // 超过 350ms 直接 seek 瞬拉
+const SEEK_COMPENSATION = 0.04      // seek 预估耗时补偿（40ms）
+const NUDGE_DELTA = 0.03            // 单次温和追平变速幅度 ±3%（人耳无感）
+const MAX_NUDGE_MS = 2200           // 单次追平最长持续时间
+const NTP_BURST_COUNT = 5           // 建连时连续 NTP 采样次数
+const NTP_RESYNC_INTERVAL = 20000   // 每 20 秒静默复采 1 次抗晶振漂移
+
+// ===== 模块级单例状态 =====
 const enabled = ref(false)
 const status = ref<'disconnected' | 'connecting' | 'connected'>('disconnected')
 const online = ref(0)
 const isLeader = ref(false)
-// 浏览器自动播放策略拦截时置 true，等待用户点击"加入同步播放"（一次性手势）
 const needJoin = ref(false)
 
 let source: EventSource | null = null
 let clientId = ''
 let lastSeq = -1
-// 时钟偏移（服务器时间 - 本地时间），最近 5 次事件的滑动平均
-let clockOffset = 0
-let offsetSamples: number[] = []
-// 远端应用代数：异步加载流地址期间若又有新事件，则丢弃过期应用
+
+// ---------- NTP 单调时钟模型 ----------
+// serverTime ≈ performance.now() / 1000 + monoOffset
+let monoOffset = Date.now() / 1000 - performance.now() / 1000
+let hasNtpSync = false
+let ntpSamples: Array<{ offset: number; rtt: number }> = []
+let ntpTimer: number | null = null
+
 let generation = 0
 let driftTimer: number | null = null
-// 最近一次已知传输态（漂移外推的基准）
+let scheduledTimer: number | null = null
+let nudgeResetTimer: number | null = null
 let lastTransport: { isPlaying: boolean; position: number; positionAt: number; trackFp: string } | null = null
-// 收敛窗口截止时刻（毫秒）：曲目加载/起播后的前几秒用更激进的变速参数快速捏平偏差
-let convergeUntil = 0
 
 function serverNow(): number {
-  return Date.now() / 1000 + clockOffset
+  return performance.now() / 1000 + monoOffset
 }
 
-/** 期望进度：播放中按服务器时间戳外推，暂停时为静态值 */
+/** 期望进度：若仍在预约倒计时内返回静态 position；已过预约时刻则按服务器时钟外推 */
 function expectedPosition(isPlaying: boolean, position: number, positionAt: number): number {
   if (!isPlaying) return position
   return position + Math.max(0, serverNow() - positionAt)
@@ -71,20 +70,150 @@ function getOrCreateClientId(): string {
   return id
 }
 
-function updateClock(serverTime: number) {
-  offsetSamples.push(serverTime - Date.now() / 1000)
-  if (offsetSamples.length > 5) offsetSamples.shift()
-  clockOffset = offsetSamples.reduce((a, b) => a + b, 0) / offsetSamples.length
+/** NTP 往返校时：取最小 RTT 的前一半样本中位数 */
+async function sampleNtpOnce(): Promise<boolean> {
+  try {
+    const t0 = performance.now()
+    const resp = await fetch('/api/playback/time/', { cache: 'no-store' })
+    const t1 = performance.now()
+    if (!resp.ok) return false
+    const data = await resp.json()
+    if (typeof data.server_time !== 'number') return false
+
+    const rtt = Math.max(0, t1 - t0)
+    if (rtt > 300 && ntpSamples.length > 0) return false
+
+    const offset = data.server_time - (t0 + t1) / 2000
+    ntpSamples.push({ offset, rtt })
+    if (ntpSamples.length > 9) ntpSamples.shift()
+
+    const sorted = [...ntpSamples].sort((a, b) => a.rtt - b.rtt)
+    const bestCount = Math.max(1, Math.ceil(sorted.length / 2))
+    const bestOffsets = sorted.slice(0, bestCount).map(s => s.offset).sort((a, b) => a - b)
+    monoOffset = bestOffsets[Math.floor(bestOffsets.length / 2)]!
+    hasNtpSync = true
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function runNtpBurst() {
+  ntpSamples = []
+  for (let i = 0; i < NTP_BURST_COUNT; i++) {
+    if (!enabled.value) return
+    await sampleNtpOnce()
+    if (i < NTP_BURST_COUNT - 1) {
+      await new Promise(r => setTimeout(r, 40))
+    }
+  }
+}
+
+function startNtpTimer() {
+  if (ntpTimer !== null) return
+  ntpTimer = window.setInterval(() => {
+    if (enabled.value) sampleNtpOnce()
+  }, NTP_RESYNC_INTERVAL)
+}
+
+function stopNtpTimer() {
+  if (ntpTimer !== null) {
+    window.clearInterval(ntpTimer)
+    ntpTimer = null
+  }
+}
+
+function fallbackClockFromSse(serverTime: number) {
+  if (!hasNtpSync) {
+    monoOffset = serverTime - performance.now() / 1000
+  }
+}
+
+// ---------- 定时器与速率清理 ----------
+
+function clearScheduledAction() {
+  if (scheduledTimer !== null) {
+    window.clearTimeout(scheduledTimer)
+    scheduledTimer = null
+  }
+}
+
+function cancelNudge(audio: any) {
+  if (nudgeResetTimer !== null) {
+    window.clearTimeout(nudgeResetTimer)
+    nudgeResetTimer = null
+  }
+  if (audio && audio.playbackRate !== 1) {
+    audio.playbackRate = 1
+  }
+}
+
+/**
+ * 执行播放或暂停（支持未来预约时刻：所有设备在同一毫秒时刻齐刷刷起播/暂停）
+ */
+function executePlayOrPauseAt(
+  audio: HTMLAudioElement,
+  isPlaying: boolean,
+  position: number,
+  positionAt: number,
+  gen: number
+) {
+  clearScheduledAction()
+  cancelNudge(audio)
+
+  const delayMs = (positionAt - serverNow()) * 1000
+
+  if (isPlaying) {
+    if (delayMs > 15 && delayMs < 2000) {
+      // 预约起播：先暂停并提前 seek 到精确起播点，倒计时到点全员同时 play()
+      try { audio.pause() } catch {}
+      if (Math.abs(audio.currentTime - position) > 0.02) {
+        try { audio.currentTime = position } catch {}
+      }
+      scheduledTimer = window.setTimeout(() => {
+        scheduledTimer = null
+        if (gen !== generation || !enabled.value) return
+        const late = serverNow() - positionAt
+        if (late > 0.05) {
+          try { audio.currentTime = position + late } catch {}
+        }
+        audio.play().then(() => { needJoin.value = false }).catch(() => { needJoin.value = true })
+      }, Math.round(delayMs))
+    } else {
+      // 预约时刻已到或单设备即时起播
+      const fresh = expectedPosition(true, position, positionAt)
+      if (Math.abs(audio.currentTime - fresh) > 0.05) {
+        try { audio.currentTime = fresh } catch {}
+      }
+      audio.play().then(() => { needJoin.value = false }).catch(() => { needJoin.value = true })
+    }
+  } else {
+    if (delayMs > 15 && delayMs < 1000) {
+      // 预约暂停：倒计时到点全员同时静音
+      scheduledTimer = window.setTimeout(() => {
+        scheduledTimer = null
+        if (gen !== generation) return
+        audio.pause()
+        try { audio.currentTime = position } catch {}
+      }, Math.round(delayMs))
+    } else {
+      audio.pause()
+      if (Math.abs(audio.currentTime - position) > 0.05) {
+        try { audio.currentTime = position } catch {}
+      }
+    }
+  }
 }
 
 // ---------- 远端状态应用 ----------
 
 async function applyRemoteState(envelope: any) {
   const player = usePlayerStore()
-  if (!envelope.track) return // 空会话（服务器刚启动/无人播放）：保持本地不动
+  if (!envelope.track) return
+  const gen = ++generation
   const target = expectedPosition(envelope.is_playing, envelope.position, envelope.position_at)
-  // 曲目一致（自己操作的回声 / 其他设备仅切了模式或重播同一首）：
-  // 只对齐播放态与列表上下文，不重新加载音频，避免无谓的播放中断
+
+  // 曲目一致：只对齐上下文并按预约时刻同步播放/暂停
   if (trackFingerprint(player.currentTrack) === trackFingerprint(envelope.track)) {
     player.setApplyingRemote(true)
     try {
@@ -99,25 +228,17 @@ async function applyRemoteState(envelope: any) {
       player.currentTime = target
       const audio = player.audioElement
       if (audio) {
-        if (Math.abs(audio.currentTime - target) > TRANSPORT_ALIGN_THRESHOLD) {
-          audio.currentTime = target
-        }
-        if (envelope.is_playing) {
-          audio.play().then(() => { needJoin.value = false }).catch(() => { needJoin.value = true })
-        } else {
-          audio.pause()
-        }
+        executePlayOrPauseAt(audio, !!envelope.is_playing, envelope.position || 0, envelope.position_at, gen)
       }
     } finally {
       player.setApplyingRemote(false)
     }
     return
   }
-  // 曲目不同：完整加载远端曲目
-  const gen = ++generation
+
+  // 曲目不同：加载新曲目并按预约时刻起播
   player.setApplyingRemote(true)
   try {
-    // preservePlayingState=true：播放态由 envelope 决定而非本地
     player.playTrack(envelope.track, -1, [], true)
     if (Array.isArray(envelope.playlist) && envelope.playlist.length > 0) {
       player.playlist = envelope.playlist
@@ -128,26 +249,20 @@ async function applyRemoteState(envelope: any) {
     player.shufflePos = Number(envelope.shuffle_pos) || 0
     player.isPlaying = envelope.is_playing
     player.currentTime = target
+
     const audio = player.audioElement
     if (audio) {
+      clearScheduledAction()
+      cancelNudge(audio)
       const url = await getStreamUrl(envelope.track)
-      if (gen !== generation) return // 加载期间又有新事件到达，放弃过期应用
+      if (gen !== generation) return
       audio.src = url
-      // 重算对齐进度：获取流地址期间时间已流逝，函数开头的 target 已过期
-      const fresh = expectedPosition(envelope.is_playing, envelope.position, envelope.position_at)
-      if (fresh > 0.5) audio.currentTime = fresh
-      if (envelope.is_playing) {
-        try {
-          await audio.play()
-          needJoin.value = false
-          // 起播收敛窗口：各端加载/解码耗时不同，起播后短暂用更激进的变速快速捏平
-          convergeUntil = Date.now() + CONVERGE_WINDOW
-        } catch {
-          needJoin.value = true // 自动播放被拦截，等待用户手势
-        }
-      } else {
-        audio.pause()
+      const pos = envelope.position || 0
+      const fresh = expectedPosition(envelope.is_playing, pos, envelope.position_at)
+      if (fresh > 0.05) {
+        try { audio.currentTime = fresh } catch {}
       }
+      executePlayOrPauseAt(audio, !!envelope.is_playing, pos, envelope.position_at, gen)
     }
   } catch (error) {
     console.error('[同步] 应用远端播放状态失败:', error)
@@ -159,30 +274,21 @@ async function applyRemoteState(envelope: any) {
 function applyRemoteTransport(envelope: any) {
   const player = usePlayerStore()
   if (!player.currentTrack) return
-  // 本地曲目与会话不一致（漏事件）：拉全量状态自愈
   if (envelope.track_fp && envelope.track_fp !== trackFingerprint(player.currentTrack)) {
     fetchAndApplyState()
     return
   }
-  generation++ // 使在途的曲目加载应用作废
+  const gen = ++generation
   player.setApplyingRemote(true)
   try {
-    const target = expectedPosition(envelope.is_playing, envelope.position, envelope.position_at)
+    const pos = envelope.position || 0
+    const target = expectedPosition(envelope.is_playing, pos, envelope.position_at)
     player.isPlaying = envelope.is_playing
     player.currentTime = target
     const audio = player.audioElement
     if (audio) {
-      if (Math.abs(audio.currentTime - target) > TRANSPORT_ALIGN_THRESHOLD) {
-        audio.currentTime = target
-      }
-      if (envelope.is_playing) {
-        audio.play().catch(() => { needJoin.value = true })
-      } else {
-        audio.pause()
-      }
+      executePlayOrPauseAt(audio, !!envelope.is_playing, pos, envelope.position_at, gen)
     }
-    // transport 对齐（>0.15s 才动 audio）可能留有残余偏差，短收敛窗口快速捏平
-    convergeUntil = Date.now() + CONVERGE_WINDOW
   } finally {
     player.setApplyingRemote(false)
   }
@@ -207,10 +313,10 @@ function handleEvent(ev: MessageEvent) {
     return
   }
   if (typeof envelope.seq === 'number') {
-    if (envelope.seq <= lastSeq) return // 丢弃过期/重复事件
+    if (envelope.seq <= lastSeq) return
     lastSeq = envelope.seq
   }
-  if (typeof envelope.server_time === 'number') updateClock(envelope.server_time)
+  if (typeof envelope.server_time === 'number') fallbackClockFromSse(envelope.server_time)
   if (typeof envelope.online === 'number') online.value = envelope.online
   if ('leader_id' in envelope) {
     const wasLeader = isLeader.value
@@ -235,14 +341,10 @@ function handleEvent(ev: MessageEvent) {
       applyRemoteTransport(envelope)
       break
     case 'ping':
-      // 仅时钟采样（上方 updateClock 已统一处理 server_time）
       break
-    // roster：上面已更新 leader/online
   }
 }
 
-/** 兜底：前任 leader 在切歌瞬间掉线会导致全员停在曲目末尾；
- *  新 leader 发现自己本地已到末尾时主动推进下一首 */
 function onBecomeLeader() {
   const player = usePlayerStore()
   if (player.isPlaying && player.duration && player.currentTime >= player.duration - 0.5) {
@@ -250,51 +352,59 @@ function onBecomeLeader() {
   }
 }
 
-// ---------- 漂移纠正（变速平滑同步） ----------
+// ---------- 播放中低频同步（每 2.5 秒检查一次，单次温和追平） ----------
 
-function resetRate(audio: any) {
-  if (audio && audio.playbackRate !== 1) audio.playbackRate = 1
-}
+function checkAndCorrectDrift() {
+  // 正在等待预约起播/暂停，或正在执行单次温和追平时不重复介入
+  if (scheduledTimer !== null || nudgeResetTimer !== null) return
 
-function correctDrift() {
   const player = usePlayerStore()
   const audio = player.audioElement
   const lt = lastTransport
   const active = player.isPlaying && !needJoin.value
     && lt !== null && lt.isPlaying
     && lt.trackFp === trackFingerprint(player.currentTrack)
-  if (!active || !lt) {
-    resetRate(audio)
+  if (!active || !lt || !audio || audio.readyState < 2 || audio.paused) {
+    cancelNudge(audio)
     return
   }
-  const target = expectedPosition(lt.isPlaying, lt.position, lt.positionAt)
-  const now = audio ? audio.currentTime : player.currentTime
+
+  // 还在预约起播时刻之前不检查
+  if (serverNow() < lt.positionAt) return
+
+  const target = expectedPosition(true, lt.position, lt.positionAt)
+  const now = audio.currentTime
   if (typeof now !== 'number' || !isFinite(now)) return
+
   const drift = target - now // 正 = 本地落后需加速，负 = 本地超前需减速
-  const converging = Date.now() < convergeUntil
-  const deadzone = converging ? DEADZONE_CONVERGE : DEADZONE_STEADY
-  const rateMax = converging ? RATE_MAX_CONVERGE : RATE_MAX_STEADY
-  if (Math.abs(drift) > SEEK_THRESHOLD) {
-    // 大偏差兜底：seek 拉回后由变速收尾（正常稳态不应走到这里）
-    if (audio) audio.currentTime = target
-    resetRate(audio)
+  const absDrift = Math.abs(drift)
+
+  if (absDrift <= DEADZONE) {
     return
   }
-  if (Math.abs(drift) <= deadzone) {
-    resetRate(audio)
+
+  if (absDrift > SEEK_THRESHOLD) {
+    // 大偏差直接瞬拉（+40ms 补偿 seek 耗时）
+    cancelNudge(audio)
+    try { audio.currentTime = target + SEEK_COMPENSATION } catch {}
     return
   }
-  let rate = 1 + drift / 2 // 目标约 2 秒内追平
-  if (rate > 1 + rateMax) rate = 1 + rateMax
-  if (rate < 1 - rateMax) rate = 1 - rateMax
-  if (audio && Math.abs(audio.playbackRate - rate) > 0.001) {
-    audio.playbackRate = rate
-  }
+
+  // 35ms ~ 350ms：单次温和追平（只改一次 playbackRate，算好时间自动归 1.0x，绝不反复抖动）
+  const rate = drift > 0 ? 1 + NUDGE_DELTA : 1 - NUDGE_DELTA
+  const durationMs = Math.min(MAX_NUDGE_MS, Math.max(200, Math.round((absDrift / NUDGE_DELTA) * 1000)))
+  audio.playbackRate = rate
+  nudgeResetTimer = window.setTimeout(() => {
+    nudgeResetTimer = null
+    if (audio && audio.playbackRate !== 1) {
+      audio.playbackRate = 1
+    }
+  }, durationMs)
 }
 
 function startDriftTimer() {
   if (driftTimer !== null) return
-  driftTimer = window.setInterval(correctDrift, CORRECT_INTERVAL)
+  driftTimer = window.setInterval(checkAndCorrectDrift, DRIFT_CHECK_INTERVAL)
 }
 
 function stopDriftTimer() {
@@ -310,19 +420,18 @@ function connect() {
   if (source) return
   status.value = 'connecting'
   clientId = getOrCreateClientId()
+  runNtpBurst()
+  startNtpTimer()
+
   source = new EventSource(`/api/playback/stream/?client_id=${encodeURIComponent(clientId)}`)
   source.onopen = () => {
     status.value = 'connected'
-    // 重连后 seq 可能因服务器重启而回退，重置以接受新会话的全量状态
     lastSeq = -1
-    offsetSamples = []
+    runNtpBurst()
   }
   source.onmessage = handleEvent
   source.onerror = () => {
-    // EventSource 自动重连中；重连成功后会再次触发 onopen
     status.value = 'connecting'
-    // 致命错误（如后端重启瞬间的 502/无效响应）会让 EventSource 永久关闭
-    // （readyState=CLOSED）且不再自动重连：手动清理后延迟重建
     if (source && source.readyState === EventSource.CLOSED) {
       source.close()
       source = null
@@ -333,6 +442,7 @@ function connect() {
 }
 
 function disconnect() {
+  clearScheduledAction()
   if (source) {
     source.close()
     source = null
@@ -342,13 +452,14 @@ function disconnect() {
   isLeader.value = false
   needJoin.value = false
   lastTransport = null
-  convergeUntil = 0
-  // 恢复原速，避免关闭同步后一直保持变速播放
-  resetRate(usePlayerStore().audioElement)
+  hasNtpSync = false
+  ntpSamples = []
+  stopNtpTimer()
+  cancelNudge(usePlayerStore().audioElement)
   stopDriftTimer()
 }
 
-// ---------- 本地指令提交（player store 的 syncAdapter 回调） ----------
+// ---------- 本地指令提交 ----------
 
 function collectAndSubmit(kind: 'state' | 'transport') {
   if (!enabled.value || !source) return
@@ -357,7 +468,6 @@ function collectAndSubmit(kind: 'state' | 'transport') {
   const payload: any = {
     kind,
     is_playing: player.isPlaying,
-    // transport 取 audio 实时进度（store 的 currentTime 受 timeupdate 节流影响略滞后）
     position: kind === 'transport' && audio ? audio.currentTime : player.currentTime,
   }
   if (kind === 'state') {
@@ -368,7 +478,6 @@ function collectAndSubmit(kind: 'state' | 'transport') {
     payload.shuffle_order = player.shuffleOrder
     payload.shuffle_pos = player.shufflePos
   }
-  // 失败静默（403 等异常由 axios 拦截器统一提示）
   request.post('/playback/command/', payload).catch(error => {
     console.error('[同步] 提交播放指令失败:', error)
   })
@@ -381,14 +490,13 @@ async function setEnabled(v: boolean) {
   localStorage.setItem(SYNC_ENABLED_KEY, v ? '1' : '0')
   if (v) {
     connect()
-    // 远端为空且本地正在播放：把本地播放作为会话源提交（首个开启同步的设备）
     const player = usePlayerStore()
     if (player.currentTrack) {
       try {
         const res = await request.get('/playback/state/')
         if (!res.data.track) collectAndSubmit('state')
       } catch {
-        // 拉取失败时留给后续事件自愈
+        // 忽略
       }
     }
   } else {
@@ -396,18 +504,20 @@ async function setEnabled(v: boolean) {
   }
 }
 
-/** 自动播放被浏览器拦截后，用户点击"加入同步播放"的一次性手势 */
 function joinPlayback() {
   const player = usePlayerStore()
   const audio = player.audioElement
   if (!audio) return
+  if (lastTransport && lastTransport.isPlaying) {
+    const fresh = expectedPosition(true, lastTransport.position, lastTransport.positionAt)
+    try { audio.currentTime = fresh + SEEK_COMPENSATION } catch {}
+  }
   audio.play().then(() => {
     needJoin.value = false
-    convergeUntil = Date.now() + CONVERGE_WINDOW
   }).catch(() => {})
 }
 
-// ===== 初始化（首次调用 useSyncPlayback 时执行一次）=====
+// ===== 初始化 =====
 let initialized = false
 
 export function useSyncPlayback() {
