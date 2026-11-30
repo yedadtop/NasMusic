@@ -10,8 +10,8 @@
       <div class="sticky top-0 z-30 w-full flex justify-center pt-4 sm:pt-6 px-4 pb-2">
         <div class="w-full max-w-2xl" ref="searchContainer">
           
-          <!-- 搜索框本体：极简通透的毛玻璃效果 -->
-          <div class="flex items-center bg-white/10 backdrop-blur-xl rounded-2xl shadow-lg border border-white/20 px-4 py-3 hover:bg-white/20 focus-within:bg-white/30 transition-colors">
+          <!-- 搜索框本体：高可读性毛玻璃效果 -->
+          <div class="flex items-center bg-white/85 backdrop-blur-xl rounded-2xl shadow-lg border border-gray-200/70 px-4 py-3 hover:bg-white/95 focus-within:bg-white transition-colors">
             <Icon icon="mdi:magnify" class="w-6 h-6 text-gray-600 mr-3 shrink-0" />
             <input
               type="text"
@@ -37,8 +37,31 @@
       <!-- 列表内容展示区 -->
       <div class="px-4 sm:px-6 md:px-8 pb-8 pt-4">
         
+        <!-- 0. 空输入状态：展示最近搜索历史 -->
+        <div v-if="!searchKeyword.trim()" class="max-w-2xl mx-auto pt-6">
+          <div v-if="searchHistory.length > 0">
+            <div class="flex items-center justify-between mb-3 px-1">
+              <span class="text-xs font-semibold text-gray-400 tracking-wide">最近搜索</span>
+              <button @click="clearHistory" class="text-xs text-gray-400 hover:text-gray-600 transition cursor-pointer">清空</button>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button
+                v-for="kw in searchHistory"
+                :key="kw"
+                @click="applyHistoryKeyword(kw)"
+                class="px-3.5 py-1.5 rounded-full bg-white/80 hover:bg-white border border-gray-200/70 text-sm text-gray-700 shadow-xs transition cursor-pointer"
+              >
+                {{ kw }}
+              </button>
+            </div>
+          </div>
+          <div v-else class="text-center py-16 text-gray-400 text-sm">
+            输入歌名、歌手或专辑，同时检索本地曲库与 Bilibili 在线音源
+          </div>
+        </div>
+
         <!-- 1. 首次搜索全局 Loading -->
-        <div v-if="(localLoading || biliLoading) && localTracks.length === 0 && biliTracks.length === 0" class="flex flex-col items-center justify-center py-20">
+        <div v-else-if="(localLoading || biliLoading) && localTracks.length === 0 && biliTracks.length === 0" class="flex flex-col items-center justify-center py-20">
           <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500 mb-3"></div>
           <span class="text-sm text-gray-500">
             <template v-if="localLoading && biliLoading">正在搜索本地和B站音乐...</template>
@@ -69,8 +92,8 @@
               @click="playTrack(track, index, 'local')"
             >
               <div class="flex items-center flex-1 min-w-0">
-                <div class="w-10 h-10 sm:w-12 sm:h-12 bg-gray-200 rounded-md mr-3 sm:mr-4 shrink-0 overflow-hidden">
-                  <img v-if="track.track_cover" :src="track.track_cover" alt="cover" loading="lazy" @error="$event.target.src = `https://picsum.photos/seed/${track.id}/100/100`" class="w-full h-full object-cover">
+                <div class="w-10 h-10 sm:w-12 sm:h-12 bg-gray-100 rounded-lg mr-3 sm:mr-4 shrink-0 overflow-hidden">
+                  <img :src="track.track_cover || DEFAULT_TRACK_COVER" alt="cover" loading="lazy" @error="$event.target.src = DEFAULT_TRACK_COVER" class="w-full h-full object-cover">
                 </div>
                 <div class="flex flex-col truncate min-w-0">
                   <span class="font-medium text-sm sm:text-base truncate">{{ track.title }}</span>
@@ -105,14 +128,15 @@
               @click="playTrack(track, index, 'bili')"
             >
               <div class="flex items-center flex-1 min-w-0">
-                <div class="w-10 h-10 sm:w-12 sm:h-12 bg-gray-200 rounded-md mr-3 sm:mr-4 shrink-0 overflow-hidden">
-                  <img v-if="track.track_cover" :src="track.is_bilibili ? getBiliImageUrl(track.track_cover, 'small') : track.track_cover" alt="cover" loading="lazy" referrerpolicy="no-referrer" @error="$event.target.src = `https://picsum.photos/seed/${track.id}/100/100`" class="w-full h-full object-cover">
+                <div class="w-10 h-10 sm:w-12 sm:h-12 bg-gray-100 rounded-lg mr-3 sm:mr-4 shrink-0 overflow-hidden">
+                  <img :src="(track.track_cover ? (track.is_bilibili ? getBiliImageUrl(track.track_cover, 'small') : track.track_cover) : DEFAULT_TRACK_COVER)" alt="cover" loading="lazy" referrerpolicy="no-referrer" @error="$event.target.src = DEFAULT_TRACK_COVER" class="w-full h-full object-cover">
                 </div>
                 <div class="flex flex-col truncate min-w-0">
                   <span class="font-medium text-sm sm:text-base truncate">{{ track.title }}</span>
                   <span class="text-xs text-gray-500 truncate">{{ track.author }}</span>
                 </div>
               </div>
+              <span v-if="track.duration" class="text-xs text-gray-400 tabular-nums shrink-0 mr-1 sm:mr-2">{{ track.duration }}</span>
               <button
                 v-if="hasToken"
                 @click.stop="saveBiliTrack(track)"
@@ -150,6 +174,36 @@ import request from '../api'
 import { getBiliImageUrl } from '../api'
 import AppleToast from '../components/AppleToast.vue'
 import { useTokenExists } from '../composables/useTokenExists'
+import { DEFAULT_TRACK_COVER } from '../utils/placeholderCover'
+
+const SEARCH_HISTORY_KEY = 'nasmusic_search_history'
+const loadSearchHistory = () => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SEARCH_HISTORY_KEY) || '[]')
+    return Array.isArray(raw) ? raw.slice(0, 12) : []
+  } catch {
+    return []
+  }
+}
+const searchHistory = ref(loadSearchHistory())
+
+const saveSearchHistory = (kw) => {
+  const s = (kw || '').trim()
+  if (!s) return
+  const next = [s, ...searchHistory.value.filter(item => item !== s)].slice(0, 12)
+  searchHistory.value = next
+  try { localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(next)) } catch {}
+}
+
+const clearHistory = () => {
+  searchHistory.value = []
+  try { localStorage.removeItem(SEARCH_HISTORY_KEY) } catch {}
+}
+
+const applyHistoryKeyword = (kw) => {
+  searchKeyword.value = kw
+  handleSearch()
+}
 
 const emit = defineEmits(['play'])
 const hasToken = useTokenExists()
@@ -171,9 +225,7 @@ let currentController = null
 const MAX_CACHE_SIZE = 20
 const CACHE_TTL = 5 * 60 * 1000
 const searchCache = new Map()
-const FALLBACK_IMAGE_BASE = 'https://picsum.photos/seed'
-
-const getFallbackImageUrl = (id) => `${FALLBACK_IMAGE_BASE}/${id}/100/100`
+const getFallbackImageUrl = () => DEFAULT_TRACK_COVER
 
 const cleanExpiredCache = () => {
   const now = Date.now()
@@ -209,6 +261,7 @@ const handleSearch = () => {
 
     const keyword = searchKeyword.value.trim()
     if (keyword) {
+      saveSearchHistory(keyword)
       const cached = searchCache.get(keyword)
       if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
         localTracks.value = cached.localTracks

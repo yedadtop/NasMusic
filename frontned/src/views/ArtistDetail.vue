@@ -16,8 +16,7 @@
 
       <div class="flex flex-col sm:flex-row items-center sm:items-start gap-6 mb-8">
         <div class="w-40 h-40 rounded-full overflow-hidden shadow-lg bg-gray-100 shrink-0">
-          <img v-if="artist.cover" :src="artist.cover" class="w-full h-full object-cover">
-          <img v-else src="https://picsum.photos/200" class="w-full h-full object-cover">
+          <img :src="artist.cover || DEFAULT_ARTIST_COVER" @error="$event.target.src = DEFAULT_ARTIST_COVER" class="w-full h-full object-cover">
         </div>
         <div class="flex flex-col items-center sm:items-start justify-center text-center sm:text-left">
           <h1 class="text-2xl font-bold mb-2">{{ artist.name }}</h1>
@@ -53,6 +52,7 @@
 import { ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import request from '../api'
+import { DEFAULT_ARTIST_COVER } from '../utils/placeholderCover'
 import TrackList from '../components/TrackList.vue'
 
 const emit = defineEmits(['play'])

@@ -1,5 +1,5 @@
 <template>
-  <div class="flex flex-col h-screen w-screen bg-white text-gray-800 overflow-hidden font-sans overscroll-contain">
+  <div class="flex flex-col h-screen-safe w-screen bg-white text-gray-800 overflow-hidden font-sans overscroll-contain">
     <div class="flex flex-1 overflow-hidden" v-show="!isFullScreen">
       <aside class="hidden landscape:flex md:flex flex-col w-16 bg-gray-100 rounded-2xl m-2 ml-1 shrink-0 items-center py-4 gap-1">
         <router-link to="/" class="sidebar-icon group" active-class="sidebar-icon-active" exact-active-class="sidebar-icon-active">
@@ -86,12 +86,12 @@
       </transition>
     </router-view>
 
-    <footer v-show="!isFullScreen" class="h-16 sm:h-20 bg-white/75 backdrop-blur-2xl saturate-[150%] border-t border-gray-200/40 flex items-center justify-between px-4 sm:px-6 shrink-0 z-10 relative">
+    <footer v-show="!isFullScreen" class="h-16 sm:h-20 bg-white/80 backdrop-blur-2xl saturate-[150%] border-t border-gray-200/40 flex items-center justify-between px-4 sm:px-6 pb-safe shrink-0 z-10 relative">
 
       <div class="flex items-center cursor-pointer group flex-1 md:flex-none md:w-1/3 min-w-0 pr-3 h-full" @click="showPlayerDetail = true">
         <div class="relative w-11 h-11 sm:w-14 sm:h-14 bg-gray-100 rounded-[10px] shadow-sm mr-3 sm:mr-4 shrink-0 overflow-hidden group-hover:shadow-md transition-shadow">
-           <img v-if="player.currentTrack?.track_cover && player.currentTrack.track_cover !== ''" :src="player.currentTrack?.is_bilibili ? (player.biliCoverCache.get(player.currentTrack.bvid) || player.currentTrack?._coverUrlSmall || getBiliImageUrl(player.currentTrack.track_cover, 'small')) : (player.currentTrack?._coverUrlSmall || player.currentTrack.track_cover)" alt="cover" class="w-full h-full object-cover" referrerpolicy="no-referrer" @error="$event.target.src = `https://picsum.photos/seed/${player.currentTrack.id}/100/100`">
-           <img v-else src="https://picsum.photos/150" alt="cover" class="w-full h-full object-cover">
+           <img v-if="player.currentTrack?.track_cover && player.currentTrack.track_cover !== ''" :src="player.currentTrack?.is_bilibili ? (player.biliCoverCache.get(player.currentTrack.bvid) || player.currentTrack?._coverUrlSmall || getBiliImageUrl(player.currentTrack.track_cover, 'small')) : (player.currentTrack?._coverUrlSmall || player.currentTrack.track_cover)" alt="cover" class="w-full h-full object-cover" referrerpolicy="no-referrer" @error="$event.target.src = DEFAULT_TRACK_COVER">
+           <img v-else :src="DEFAULT_TRACK_COVER" alt="cover" class="w-full h-full object-cover">
            <div class="absolute inset-0 border border-black/5 rounded-[10px]"></div>
         </div>
         <div class="flex flex-col truncate min-w-0 justify-center">
@@ -100,7 +100,7 @@
         </div>
       </div>
 
-      <div class="flex items-center justify-end md:absolute md:left-1/2 md:top-1/2 md:transform md:-translate-x-1/2 md:-translate-y-1/2 space-x-4 sm:space-x-6 shrink-0 pr-2">
+      <div class="flex items-center justify-end md:absolute md:left-1/2 md:top-1/2 md:transform md:-translate-x-1/2 md:-translate-y-1/2 space-x-3 sm:space-x-6 shrink-0 pr-1">
         
         <button 
           class="text-gray-500 hover:text-gray-900 active:scale-90 transition-all p-2"
@@ -128,20 +128,64 @@
         </button>
       </div>
 
-      <div class="hidden md:flex items-center justify-end space-x-5 w-1/3 text-gray-400">
+      <div class="hidden md:flex items-center justify-end space-x-3 lg:space-x-4 w-1/3 text-gray-500">
+        <!-- 派对模式实时状态胶囊 -->
+        <router-link
+          v-if="sync.enabled.value"
+          to="/settings"
+          class="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-colors shrink-0"
+          :class="sync.status.value === 'connected' ? 'bg-blue-50 text-blue-600 hover:bg-blue-100' : 'bg-gray-100 text-gray-500'"
+          title="多设备同步播放状态"
+        >
+          <span class="w-1.5 h-1.5 rounded-full" :class="sync.status.value === 'connected' ? 'bg-green-500' : 'bg-orange-500'"></span>
+          <span>同步 · {{ sync.online.value }}台</span>
+        </router-link>
+
+        <!-- 桌面端音量控制 -->
+        <div class="hidden lg:flex items-center gap-1.5 group/vol">
+          <button
+            class="hover:text-gray-900 transition p-1.5"
+            @click="toggleMute"
+            :title="player.volume === 0 ? '取消静音' : '静音'"
+          >
+            <Icon :icon="player.volume === 0 ? 'mdi:volume-off' : 'mdi:volume-high'" class="w-5 h-5" />
+          </button>
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.02"
+            :value="player.volume"
+            @input="handleVolumeInput"
+            class="w-20 h-1 accent-[#0071e3] cursor-pointer"
+          />
+        </div>
+
         <button
-          class="text-gray-500 hover:text-gray-900 active:scale-90 transition-all p-2"
+          class="hover:text-gray-900 active:scale-90 transition-all p-2"
           :class="{ 'text-blue-500': player.playMode === 'shuffle' || player.playMode === 'single' }"
           @click.stop="player.togglePlayMode()"
+          title="切换播放模式"
         >
           <Icon v-if="player.playMode === 'shuffle'" icon="mdi:shuffle-variant" class="w-5 h-5" />
           <Icon v-else-if="player.playMode === 'single'" icon="mdi:repeat-once" class="w-5 h-5" />
           <Icon v-else icon="mdi:repeat" class="w-5 h-5" />
         </button>
+
+        <button
+          class="hover:text-gray-900 transition p-2"
+          :class="{ 'text-blue-500': showQueueDrawer, 'opacity-30 cursor-not-allowed': player.playlist.length === 0 }"
+          @click.stop="showQueueDrawer = !showQueueDrawer"
+          title="播放队列"
+        >
+          <Icon icon="mdi:playlist-music" class="w-5 h-5" />
+        </button>
+
         <button 
           class="hover:text-gray-900 transition p-2"
           :class="{ 'opacity-30 cursor-not-allowed': !player.currentTrack }"
           @click="scrollToCurrentTrack"
+          title="定位当前歌曲"
         >
           <Icon icon="lucide:crosshair" class="w-5 h-5" />
         </button>
@@ -167,6 +211,50 @@
       </div>
     </footer>
     
+    <!-- 播放队列抽屉 -->
+    <Transition name="fade">
+      <div v-if="showQueueDrawer" class="fixed inset-0 z-40" @click="showQueueDrawer = false">
+        <div
+          class="absolute right-4 bottom-24 w-80 sm:w-96 max-h-[65vh] bg-white/95 backdrop-blur-2xl rounded-2xl shadow-2xl border border-gray-200/70 flex flex-col overflow-hidden"
+          @click.stop
+        >
+          <div class="px-4 py-3 border-b border-gray-100 flex items-center justify-between shrink-0">
+            <div class="flex items-center gap-2">
+              <span class="font-semibold text-gray-900 text-sm">播放队列</span>
+              <span class="text-xs text-gray-400">{{ player.playlist.length }} 首</span>
+            </div>
+            <button @click="showQueueDrawer = false" class="text-gray-400 hover:text-gray-700 p-1">
+              <Icon icon="mdi:close" class="w-4 h-4" />
+            </button>
+          </div>
+          <div class="flex-1 overflow-y-auto custom-scrollbar divide-y divide-gray-50">
+            <div
+              v-for="(item, idx) in player.playlist"
+              :key="item.id || item.bvid || idx"
+              @click="playFromQueue(item, idx)"
+              class="flex items-center px-3 py-2.5 cursor-pointer hover:bg-gray-50 transition"
+              :class="{ 'bg-blue-50/70': player.currentTrack?.id === item.id }"
+            >
+              <img
+                :src="item.track_cover || DEFAULT_TRACK_COVER"
+                alt=""
+                loading="lazy"
+                referrerpolicy="no-referrer"
+                @error="$event.target.src = DEFAULT_TRACK_COVER"
+                class="w-9 h-9 rounded-md object-cover bg-gray-100 mr-3 shrink-0"
+              />
+              <div class="min-w-0 flex-1">
+                <div class="text-sm font-medium truncate" :class="player.currentTrack?.id === item.id ? 'text-blue-600' : 'text-gray-900'">
+                  {{ item.title }}
+                </div>
+                <div class="text-xs text-gray-500 truncate">{{ item.artist_name || item.author }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Transition>
+
     <Transition name="slide-up">
       <PlayerDetail v-if="showPlayerDetail" @close="showPlayerDetail = false" @track-updated="handleTrackUpdated" />
     </Transition>
@@ -212,13 +300,37 @@ import { Icon } from '@iconify/vue'
 import PlayerDetail from './components/PlayerDetail.vue'
 import VolumeTooltip from './components/VolumeTooltip.vue'
 import { usePlayerStore } from './stores/player'
-import { Headset, Position, Setting, Search, Star, DArrowLeft, CaretRight, DArrowRight, Document, Operation, Refresh, Switch, Collection, VideoPause } from '@element-plus/icons-vue'
+import { Search } from '@element-plus/icons-vue'
 import { getBiliImageUrl } from './api'
-import request from './api'
 import { getStreamUrl } from './utils/streamUrl'
 import { useSyncPlayback } from './composables/useSyncPlayback'
+import { DEFAULT_TRACK_COVER } from './utils/placeholderCover'
 
 const showPlayerDetail = ref(false)
+const showQueueDrawer = ref(false)
+let lastVolumeBeforeMute = 1
+
+const handleVolumeInput = (e) => {
+  const val = parseFloat(e.target.value)
+  player.setVolume(val)
+  if (audioRef.value) audioRef.value.volume = val
+}
+
+const toggleMute = () => {
+  if (player.volume > 0) {
+    lastVolumeBeforeMute = player.volume
+    player.setVolume(0)
+    if (audioRef.value) audioRef.value.volume = 0
+  } else {
+    const restore = lastVolumeBeforeMute > 0 ? lastVolumeBeforeMute : 0.8
+    player.setVolume(restore)
+    if (audioRef.value) audioRef.value.volume = restore
+  }
+}
+
+const playFromQueue = (track, index) => {
+  handlePlayTrack({ track, index, tracks: player.playlist })
+}
 const searchKeyword = ref('')
 const showSearch = ref(false)
 const showVolumeTooltip = ref(false)

@@ -5,52 +5,65 @@
     <div class="absolute inset-0 z-0 pointer-events-none transform-gpu translate-z-0">
       <div 
         class="absolute inset-0 bg-cover bg-center transition-opacity duration-1000 blur-[80px] opacity-80 will-change-transform"
-        :style="{ backgroundImage: `url(${biliCoverBlobUrl || player.currentTrack?._coverUrlLarge || (player.currentTrack?.is_bilibili ? getBiliImageUrl(player.currentTrack?.track_cover, 'large') : player.currentTrack?.track_cover) || 'https://picsum.photos/600'})` }"
+        :style="{ backgroundImage: `url(${resolvedCoverUrl})` }"
       ></div>
-      <div class="absolute inset-0 bg-black/50 md:bg-black/40"></div>
+      <div class="absolute inset-0 bg-black/55 md:bg-black/45"></div>
     </div>
 
     <div class="relative z-10 flex flex-col landscape:flex-row md:flex-row w-full h-full mx-auto">
       
-      <!-- 歌词/封面 区域 -->
+      <!-- 歌词/封面 区域：外层独立做渐隐遮罩，内层独立滚动，避免 Safari 遮罩闪烁 -->
       <div 
-        class="w-full landscape:w-1/2 md:w-1/2 flex-1 landscape:h-full md:h-full relative overflow-hidden order-1 landscape:order-2 md:order-2"
-        style="mask-image: linear-gradient(180deg, transparent 0%, black 10%, black 90%, transparent 100%); -webkit-mask-image: linear-gradient(180deg, transparent 0%, black 10%, black 90%, transparent 100%); transform: translateZ(0);"
+        class="lyrics-mask-wrapper w-full landscape:w-1/2 md:w-1/2 flex-1 landscape:h-full md:h-full relative overflow-hidden order-1 landscape:order-2 md:order-2"
       >
         <transition name="fade-slow">
           <!-- 状态A：详情数据加载中 -->
           <div v-if="isDetailLoading && !player.currentTrack?.is_bilibili" class="w-full h-full flex items-center justify-center"></div>
 
-          <!-- 状态B：有歌词时 -> 显示滚动歌词面板 -->
+          <!-- 状态B：有时间轴 LRC 歌词 -> 平滑滚动高亮面板 -->
           <div 
-            v-else-if="parsedLyrics && parsedLyrics.length > 0"
-            class="w-full h-full overflow-y-auto px-6 landscape:px-12 md:pl-12 md:pr-32 flex flex-col text-center landscape:text-left md:text-left pb-[35vh] landscape:pb-[50vh] md:pb-[50vh] pt-[35vh] landscape:pt-[45vh] md:pt-[45vh] lyrics-scroll" 
+            v-else-if="parsedLyrics.length > 0"
+            class="relative w-full h-full overflow-y-auto px-6 landscape:px-12 md:pl-12 md:pr-24 flex flex-col text-center landscape:text-left md:text-left pb-[38vh] landscape:pb-[50vh] md:pb-[50vh] pt-[35vh] landscape:pt-[45vh] md:pt-[45vh] lyrics-scroll" 
             ref="lyricsContainer"
             @wheel.passive="handleUserInteraction"
             @touchstart.passive="handleUserInteraction"
             @touchmove.passive="handleUserInteraction"
           >
-            <p 
+            <div 
               v-for="(line, index) in parsedLyrics" 
               :key="index"
-              style="word-break: keep-all; overflow-wrap: break-word;"
-              class="transition-all duration-[1200ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] cursor-pointer block py-3 md:py-4 transform-gpu origin-center md:origin-left font-bold text-[clamp(19px,4vw,24px)] landscape:text-[clamp(24px,3vw,34px)] md:text-[clamp(24px,3vw,34px)] leading-[1.4]"
-              :class="getCurrentLyricClass(index)"
+              class="lyric-line cursor-pointer block py-3 md:py-3.5 origin-center landscape:origin-left md:origin-left"
+              :class="getLyricStateClass(index)"
               :ref="el => setLyricRef(el, index)"
               @click="seekToLine(line.time)"
             >
-              {{ line.text }}
+              <p class="lyric-main-text font-bold leading-[1.45]">{{ line.text }}</p>
+              <p v-if="line.subText" class="lyric-sub-text font-medium mt-1 leading-[1.4]">{{ line.subText }}</p>
+            </div>
+          </div>
+
+          <!-- 状态B2：无时间轴的纯文本歌词 -> 可手动滚动阅读 -->
+          <div
+            v-else-if="plainLyricsLines.length > 0"
+            class="relative w-full h-full overflow-y-auto px-6 landscape:px-12 md:pl-12 md:pr-24 flex flex-col text-center landscape:text-left md:text-left py-16 lyrics-scroll"
+          >
+            <p class="text-xs text-white/40 mb-4 tracking-wider uppercase">纯文本歌词（无时间轴）</p>
+            <p
+              v-for="(text, index) in plainLyricsLines"
+              :key="index"
+              class="text-white/80 font-medium py-1.5 text-base md:text-lg leading-relaxed break-words"
+            >
+              {{ text }}
             </p>
           </div>
 
           <!-- 状态C：无歌词时 -->
           <div v-else class="w-full h-full flex flex-col items-center landscape:items-start md:items-start justify-center px-6 landscape:px-12 landscape:pr-32 md:pl-12 md:pr-32">
             <div :class="coverStyleClass" :style="coverSpinStyle" class="player-detail-mobile-cover md:hidden landscape:hidden w-full aspect-square overflow-hidden shadow-2xl mb-8 bg-black/20" @click="togglePlay">
-              <img v-if="player.currentTrack?.track_cover" :src="biliCoverBlobUrl || player.currentTrack?._coverUrlLarge || (player.currentTrack?.is_bilibili ? getBiliImageUrl(player.currentTrack.track_cover, 'large') : player.currentTrack.track_cover)" alt="cover" class="w-full h-full object-cover" referrerpolicy="no-referrer" @error="$event.target.src = player.currentTrack?.track_cover || 'https://picsum.photos/600'" />
-              <img v-else src="https://picsum.photos/600" alt="cover" class="w-full h-full object-cover" />
+              <img :src="resolvedCoverUrl" alt="cover" class="w-full h-full object-cover" referrerpolicy="no-referrer" @error="onCoverError" />
             </div>
             <p class="text-white/50 text-center landscape:text-left md:text-left text-lg landscape:text-3xl md:text-3xl font-bold tracking-wider">
-              {{ player.currentTrack?.is_bilibili ? '正在获取歌词...' : '暂无歌词' }}
+              {{ noLyricsText }}
             </p>
           </div>
         </transition>
@@ -61,11 +74,8 @@
         <div class="player-detail-stack flex flex-col">
           
           <div :class="coverStyleClass" :style="coverSpinStyle" class="player-detail-cover hidden landscape:block md:block w-full mx-auto overflow-hidden bg-black/20 shrink-0 relative shadow-2xl" style="aspect-ratio: 1 / 1;" @click="togglePlay">
-            <img v-if="player.currentTrack?.track_cover" :src="biliCoverBlobUrl || player.currentTrack?._coverUrlLarge || (player.currentTrack?.is_bilibili ? getBiliImageUrl(player.currentTrack.track_cover, 'large') : player.currentTrack.track_cover)" alt="cover" class="w-full h-full object-cover" referrerpolicy="no-referrer" @error="$event.target.src = player.currentTrack?.track_cover || 'https://picsum.photos/600'" />
-            <img v-else src="https://picsum.photos/600" alt="cover" class="w-full h-full object-cover" />
+            <img :src="resolvedCoverUrl" alt="cover" class="w-full h-full object-cover" referrerpolicy="no-referrer" @error="onCoverError" />
           </div>
-
-
 
           <div class="mt-0 landscape:mt-3 md:mt-8 md:landscape:mt-3 flex justify-center items-center w-full relative">
             <div class="flex flex-col truncate pr-8 text-left w-full">
@@ -79,7 +89,7 @@
             
             <div class="absolute right-0 flex items-center space-x-3 md:space-x-4 text-white/70 shrink-0">
               <div class="relative">
-                <button class="hover:text-white transition" @click="showOptionsMenu = !showOptionsMenu"><Icon icon="mdi:dots-vertical" class="w-4 h-4 md:w-5 md:h-5" /></button>
+                <button class="hover:text-white transition p-1" @click="showOptionsMenu = !showOptionsMenu"><Icon icon="mdi:dots-vertical" class="w-5 h-5" /></button>
                 <div 
                   v-if="showOptionsMenu"
                   class="absolute right-0 bottom-full mb-2 md:top-full md:mt-2 md:bottom-auto bg-gray-800/90 backdrop-blur-sm rounded-lg shadow-xl py-2 min-w-[120px] z-50"
@@ -105,39 +115,42 @@
             </div>
           </div>
 
-
-          
-
+          <!-- 进度条：支持点击、鼠标拖拽、移动端触控拖拽 -->
           <div class="mt-5 landscape:mt-3 md:mt-7 md:landscape:mt-3 flex items-center justify-between w-full text-xs landscape:text-xs md:text-sm font-medium text-white/60 space-x-3 landscape:space-x-3 md:space-x-4">
-            <span class="w-8 text-left">{{ formatTime(player.currentTime) }}</span>
+            <span class="w-10 text-left tabular-nums">{{ formatTime(displayCurrentTime) }}</span>
             <div 
-              class="flex-1 h-1 md:h-1.5 bg-white/20 rounded-full cursor-pointer relative group flex items-center"
-              @click="handleSeek"
+              ref="seekBarRef"
+              class="flex-1 py-2 -my-2 cursor-pointer relative group flex items-center select-none touch-none"
+              @mousedown="startSeekDrag"
+              @touchstart.prevent="startSeekDrag"
             >
-              <div class="absolute left-0 h-full bg-white rounded-full transition-all duration-150" :style="{ width: player.progress + '%' }"></div>
-              <div 
-                class="absolute w-3 h-3 md:w-3.5 md:h-3.5 bg-white rounded-full shadow transition-all duration-150"
-                :style="{ left: `calc(${player.progress}% - 6px)` }"
-              ></div>
+              <div class="w-full h-1.5 bg-white/20 rounded-full relative">
+                <div class="absolute left-0 top-0 h-full bg-white rounded-full" :style="{ width: displayProgress + '%' }"></div>
+                <div 
+                  class="seek-thumb absolute top-1/2 w-3.5 h-3.5 bg-white rounded-full shadow"
+                  :class="{ 'seek-thumb-dragging': isSeeking }"
+                  :style="{ left: `calc(${displayProgress}% - 7px)` }"
+                ></div>
+              </div>
             </div>
-            <span class="w-8 text-right">{{ formatTime(player.duration) }}</span>
+            <span class="w-10 text-right tabular-nums">{{ formatTime(player.duration) }}</span>
           </div>
 
           <div class="mt-5 landscape:mt-3 md:mt-6 md:landscape:mt-2 flex items-center justify-between w-full px-1">
-            <button @click="$emit('close')" class="text-white/60 hover:text-white transition p-2 hover:scale-110 focus-visible:outline-none">
-              <Icon icon="mdi:chevron-down" class="w-5 h-5 md:w-6 md:h-6" />
+            <button @click="$emit('close')" title="收起 (Esc)" class="text-white/60 hover:text-white transition p-2 focus-visible:outline-none">
+              <Icon icon="mdi:chevron-down" class="w-6 h-6" />
             </button>
             <button class="text-white hover:text-white/80 active:scale-90 transition-all p-2 focus-visible:outline-none" :class="{ 'opacity-30 cursor-not-allowed': !player.hasPrev }" @click="prevTrack">
               <Icon icon="mdi:skip-previous" class="w-6 h-6 md:w-7 md:h-7" />
             </button>
-            <button class="text-white hover:scale-105 active:scale-95 transition-all flex items-center justify-center w-12 h-12 md:w-14 md:h-14 drop-shadow-md focus-visible:outline-none" @click="togglePlay">
+            <button class="text-white hover:opacity-90 active:scale-95 transition-all flex items-center justify-center w-12 h-12 md:w-14 md:h-14 drop-shadow-md focus-visible:outline-none" @click="togglePlay">
               <Icon v-if="!player.isPlaying" icon="mdi:play" class="w-10 h-10 md:w-12 md:h-12" />
               <Icon v-else icon="mdi:pause" class="w-10 h-10 md:w-12 md:h-12" />
             </button>
             <button class="text-white hover:text-white/80 active:scale-90 transition-all p-2 focus-visible:outline-none" :class="{ 'opacity-30 cursor-not-allowed': !player.hasNext }" @click="nextTrack">
               <Icon icon="mdi:skip-next" class="w-6 h-6 md:w-7 md:h-7" />
             </button>
-            <button class="text-white/60 hover:text-white transition p-2 hover:scale-110 focus-visible:outline-none" :class="{ 'text-blue-400': player.playMode === 'shuffle' || player.playMode === 'single' }" @click="player.togglePlayMode()">
+            <button class="text-white/60 hover:text-white transition p-2 focus-visible:outline-none" :class="{ 'text-blue-400': player.playMode === 'shuffle' || player.playMode === 'single' }" @click="player.togglePlayMode()">
               <Icon v-if="player.playMode === 'shuffle'" icon="mdi:shuffle-variant" class="w-5 h-5" />
               <Icon v-else-if="player.playMode === 'single'" icon="mdi:repeat-once" class="w-5 h-5" />
               <Icon v-else icon="mdi:repeat" class="w-5 h-5" />
@@ -163,11 +176,13 @@ import AppleToast from './AppleToast.vue'
 import { getBiliImageUrl } from '../api'
 import { getStreamUrl } from '../utils/streamUrl'
 import { useTokenExists } from '../composables/useTokenExists'
+import { DEFAULT_TRACK_COVER } from '../utils/placeholderCover'
 
 const emit = defineEmits(['close', 'trackUpdated'])
 const player = usePlayerStore()
 const hasToken = useTokenExists()
 const lyricsContainer = ref(null)
+const seekBarRef = ref(null)
 const showEditModal = ref(false)
 const showOptionsMenu = ref(false)
 const lyricRefs = ref({})
@@ -176,16 +191,66 @@ const toastMessage = ref('')
 const toastType = ref('success')
 const biliCoverBlobUrl = ref('')
 
+// 进度条拖拽状态
+const isSeeking = ref(false)
+const dragPercent = ref(0)
+
 let isUserScrolling = false
 let scrollTimeout = null
-
+let scrollRafId = null
 let isSwitchingTrack = false
+let switchTimer = null
 
 const isDetailLoading = ref(false)
 let loadingTimeout = null
 
+const resolvedCoverUrl = computed(() => {
+  const t = player.currentTrack
+  if (!t) return DEFAULT_TRACK_COVER
+  if (biliCoverBlobUrl.value) return biliCoverBlobUrl.value
+  if (t._coverUrlLarge) return t._coverUrlLarge
+  if (t.track_cover) {
+    return t.is_bilibili ? getBiliImageUrl(t.track_cover, 'large') : t.track_cover
+  }
+  return DEFAULT_TRACK_COVER
+})
+
+const onCoverError = (e) => {
+  if (e.target && e.target.src !== DEFAULT_TRACK_COVER) {
+    e.target.src = DEFAULT_TRACK_COVER
+  }
+}
+
+const noLyricsText = computed(() => {
+  if (player.currentTrack?.is_bilibili) {
+    // currentTrackDetail === null 表示仍在请求中；非空但无歌词说明已查完且无匹配
+    return player.currentTrackDetail === null ? '正在获取歌词...' : '暂无歌词'
+  }
+  return '暂无歌词'
+})
+
+const displayProgress = computed(() => {
+  if (isSeeking.value) return dragPercent.value
+  return player.progress
+})
+
+const displayCurrentTime = computed(() => {
+  if (isSeeking.value && player.duration) {
+    return (dragPercent.value / 100) * player.duration
+  }
+  return player.currentTime
+})
+
+const cancelScrollAnimation = () => {
+  if (scrollRafId !== null) {
+    cancelAnimationFrame(scrollRafId)
+    scrollRafId = null
+  }
+}
+
 watch(() => player.currentTrack?.id, (newId, oldId) => {
   if (newId !== oldId) {
+    cancelScrollAnimation()
     isSwitchingTrack = true
     isUserScrolling = false
     
@@ -194,26 +259,21 @@ watch(() => player.currentTrack?.id, (newId, oldId) => {
     }
     lyricRefs.value = {}
 
-    setTimeout(() => {
+    if (switchTimer) clearTimeout(switchTimer)
+    switchTimer = setTimeout(() => {
       isSwitchingTrack = false
-    }, 800)
+    }, 600)
   }
 
   if (!newId) {
     isDetailLoading.value = false
-    if (loadingTimeout) {
-      clearTimeout(loadingTimeout)
-      loadingTimeout = null
-    }
+    if (loadingTimeout) { clearTimeout(loadingTimeout); loadingTimeout = null }
     return
   }
   
   if (player.currentTrack?.is_bilibili) {
     isDetailLoading.value = false
-    if (loadingTimeout) {
-      clearTimeout(loadingTimeout)
-      loadingTimeout = null
-    }
+    if (loadingTimeout) { clearTimeout(loadingTimeout); loadingTimeout = null }
     return
   }
   
@@ -231,10 +291,7 @@ watch(() => player.currentTrack?.id, (newId, oldId) => {
 watch(() => player.currentTrackDetail?.id, (newDetailId) => {
   if (newDetailId === player.currentTrack?.id) {
     isDetailLoading.value = false
-    if (loadingTimeout) {
-      clearTimeout(loadingTimeout)
-      loadingTimeout = null
-    }
+    if (loadingTimeout) { clearTimeout(loadingTimeout); loadingTimeout = null }
   }
 })
 
@@ -275,14 +332,11 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown)
-  if (scrollTimeout) {
-    clearTimeout(scrollTimeout)
-    scrollTimeout = null
-  }
-  if (loadingTimeout) {
-    clearTimeout(loadingTimeout)
-    loadingTimeout = null
-  }
+  stopSeekListeners()
+  cancelScrollAnimation()
+  if (scrollTimeout) { clearTimeout(scrollTimeout); scrollTimeout = null }
+  if (loadingTimeout) { clearTimeout(loadingTimeout); loadingTimeout = null }
+  if (switchTimer) { clearTimeout(switchTimer); switchTimer = null }
   lyricRefs.value = {}
 })
 
@@ -301,40 +355,77 @@ const handleKeydown = (e) => {
     case 'KeyM':
       e.preventDefault(); e.stopPropagation(); player.togglePlayMode(); break
     case 'KeyZ':
+    case 'Escape':
       e.preventDefault(); e.stopPropagation(); emit('close'); break
   }
 }
 
 const setLyricRef = (el, index) => {
-  if (el) {
-    lyricRefs.value[index] = el
-  }
+  if (el) lyricRefs.value[index] = el
 }
 
+/**
+ * 增强版 LRC 解析器：
+ * 1. 支持一行多时间戳（如 [00:45.10][01:52.30]副歌）
+ * 2. 支持 1~3 位分钟与 1~3 位毫秒
+ * 3. 自动合并同一时间戳的双语/翻译行（主行 + subText 译文行）
+ */
 const parsedLyrics = computed(() => {
   if (!player.currentTrack) return []
-  
   const lyrics = player.currentTrackDetail?.lyrics
   if (!lyrics) return []
-  
-  const lines = lyrics.split('\n')
-  const result = []
-  
-  for (const line of lines) {
-    const match = line.match(/\[(\d{2}):(\d{2})[:.](\d{2,3})\](.*)/)
-    if (match) {
-      const minutes = parseInt(match[1])
-      const seconds = parseInt(match[2])
-      const milliseconds = parseInt(match[3].padEnd(3, '0'))
-      const time = minutes * 60 + seconds + milliseconds / 1000
-      const text = match[4].trim()
-      if (text) {
-        result.push({ time, text })
-      }
+
+  const timeTagRe = /\[(\d{1,3}):(\d{2})(?:[:.](\d{1,3}))?\]/g
+  const rawItems = []
+
+  for (const line of lyrics.split(/\r?\n/)) {
+    const times = []
+    let match
+    timeTagRe.lastIndex = 0
+    while ((match = timeTagRe.exec(line)) !== null) {
+      const minutes = parseInt(match[1], 10)
+      const seconds = parseInt(match[2], 10)
+      const msRaw = match[3] || '0'
+      const milliseconds = parseInt(msRaw.padEnd(3, '0').slice(0, 3), 10)
+      times.push(minutes * 60 + seconds + milliseconds / 1000)
+    }
+    if (times.length === 0) continue
+
+    const text = line.replace(timeTagRe, '').trim()
+    if (!text) continue
+    for (const time of times) {
+      rawItems.push({ time, text })
     }
   }
-  
-  return result.sort((a, b) => a.time - b.time)
+
+  rawItems.sort((a, b) => a.time - b.time)
+
+  // 合并同时间戳的双语/翻译行
+  const merged = []
+  for (const item of rawItems) {
+    const last = merged[merged.length - 1]
+    if (last && Math.abs(last.time - item.time) < 0.05) {
+      if (!last.subText) {
+        last.subText = item.text
+      } else {
+        last.subText += ' / ' + item.text
+      }
+    } else {
+      merged.push({ time: item.time, text: item.text, subText: '' })
+    }
+  }
+  return merged
+})
+
+/** 降级：当歌词存在但完全没有时间戳时，作为纯文本行展示 */
+const plainLyricsLines = computed(() => {
+  if (parsedLyrics.value.length > 0) return []
+  const lyrics = player.currentTrackDetail?.lyrics
+  if (!lyrics || !lyrics.trim()) return []
+  return lyrics
+    .split(/\r?\n/)
+    .map(l => l.replace(/^\[[a-zA-Z]+:[^\]]*\]$/, '').trim())
+    .filter(Boolean)
 })
 
 const currentLyricIndex = computed(() => {
@@ -360,26 +451,25 @@ watch(currentLyricIndex, async (newIndex) => {
 })
 
 watch(parsedLyrics, async (newLyrics) => {
+  cancelScrollAnimation()
   isUserScrolling = false
-  if (scrollTimeout) {
-    clearTimeout(scrollTimeout)
-    scrollTimeout = null
-  }
+  if (scrollTimeout) { clearTimeout(scrollTimeout); scrollTimeout = null }
 
   if (newLyrics && newLyrics.length > 0) {
     await nextTick()
-    if (lyricsContainer.value) {
+    if (currentLyricIndex.value >= 0) {
+      scrollToCenter(currentLyricIndex.value, 'auto')
+    } else if (lyricsContainer.value) {
       lyricsContainer.value.scrollTop = 0
     }
   }
 })
 
 const handleUserInteraction = () => {
+  // 用户一动手立刻中止正在进行的自动滚动动画，绝不与手指打架
+  cancelScrollAnimation()
   isUserScrolling = true
-  if (scrollTimeout) {
-    clearTimeout(scrollTimeout)
-    scrollTimeout = null
-  }
+  if (scrollTimeout) { clearTimeout(scrollTimeout); scrollTimeout = null }
   scrollTimeout = setTimeout(() => {
     isUserScrolling = false
     if (!isSwitchingTrack && currentLyricIndex.value >= 0) {
@@ -390,50 +480,56 @@ const handleUserInteraction = () => {
 
 const scrollToCenter = (index, behavior = 'smooth') => {
   const el = lyricRefs.value[index]
-  if (el && lyricsContainer.value) {
-    const container = lyricsContainer.value
-    const containerHeight = container.clientHeight
-    const elementTop = el.offsetTop
-    const elementHeight = el.clientHeight
-    
-    const scrollTarget = elementTop - (containerHeight / 2) + (elementHeight / 2)
-    
-    // 如果是无动画跳转（比如刚打开歌词），直接赋值
-    if (behavior === 'auto') {
-      container.scrollTop = scrollTarget
-      return
-    }
+  const container = lyricsContainer.value
+  if (!el || !container) return
 
-    // 自定义平滑滚动动画
-    const startPosition = container.scrollTop
-    const distance = scrollTarget - startPosition
-    const duration = 800 // 滚动耗时（毫秒）。觉得快可以加大到 1200，觉得慢可以减小到 800
-    let startTime = null
+  cancelScrollAnimation()
 
-    const animation = (currentTime) => {
-      if (startTime === null) startTime = currentTime
-      const timeElapsed = currentTime - startTime
-      const progress = Math.min(timeElapsed / duration, 1)
-      
-      // 缓动函数 (Ease Out Quart): 使得滚动在快结束时极其丝滑地慢下来
-      const ease = 1 - Math.pow(1 - progress, 4)
-      
-      container.scrollTop = startPosition + distance * ease
-      
-      if (timeElapsed < duration) {
-        requestAnimationFrame(animation)
-      }
-    }
-    
-    requestAnimationFrame(animation)
+  // 使用视口相对坐标，跨 Chrome/Safari/Firefox/老内核 100% 精准居中
+  const elRect = el.getBoundingClientRect()
+  const containerRect = container.getBoundingClientRect()
+  const relativeTop = elRect.top - containerRect.top + container.scrollTop
+  const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight)
+  const scrollTarget = Math.max(
+    0,
+    Math.min(maxScroll, relativeTop - container.clientHeight / 2 + elRect.height / 2)
+  )
+
+  if (behavior === 'auto') {
+    container.scrollTop = scrollTarget
+    return
   }
+
+  const startPosition = container.scrollTop
+  const distance = scrollTarget - startPosition
+  if (Math.abs(distance) < 1) return
+
+  const duration = 520
+  let startTime = null
+
+  const animation = (currentTime) => {
+    if (startTime === null) startTime = currentTime
+    const timeElapsed = currentTime - startTime
+    const progress = Math.min(timeElapsed / duration, 1)
+    const ease = 1 - Math.pow(1 - progress, 3)
+
+    container.scrollTop = startPosition + distance * ease
+
+    if (progress < 1) {
+      scrollRafId = requestAnimationFrame(animation)
+    } else {
+      scrollRafId = null
+    }
+  }
+
+  scrollRafId = requestAnimationFrame(animation)
 }
 
-const getCurrentLyricClass = (index) => {
-  if (index === currentLyricIndex.value) {
-    return 'text-white opacity-100 scale-105 md:scale-[1.1] drop-shadow-xl'
-  }
-  return 'text-white/70 opacity-60 scale-100 hover:text-white/90 hover:scale-[1.02]'
+const getLyricStateClass = (index) => {
+  const cur = currentLyricIndex.value
+  if (index === cur) return 'lyric-active'
+  if (cur >= 0 && Math.abs(index - cur) === 1) return 'lyric-near'
+  return 'lyric-far'
 }
 
 const formatTime = (seconds) => {
@@ -454,15 +550,49 @@ const togglePlay = () => {
   }
 }
 
-const handleSeek = (e) => {
-  if (!player.audioElement || !player.duration) return
-  const rect = e.currentTarget.getBoundingClientRect()
-  const percent = (e.clientX - rect.left) / rect.width
-  // 统一走 player.seek()：同步写 audio/store 并回执多设备同步
-  player.seek(percent * player.duration)
+// ---------- 进度条点击 + 鼠标/触控拖拽 ----------
+
+const calcPercentFromEvent = (e) => {
+  if (!seekBarRef.value) return 0
+  const clientX = e.touches ? e.touches[0].clientX : e.changedTouches ? e.changedTouches[0].clientX : e.clientX
+  const rect = seekBarRef.value.getBoundingClientRect()
+  return Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100))
 }
 
-// 修复点：切上一曲时，判断 player.isPlaying 状态，而不是强制 play()
+const onSeekMove = (e) => {
+  if (!isSeeking.value) return
+  dragPercent.value = calcPercentFromEvent(e)
+}
+
+const onSeekEnd = (e) => {
+  if (!isSeeking.value) return
+  const pct = calcPercentFromEvent(e)
+  isSeeking.value = false
+  stopSeekListeners()
+  if (player.duration) {
+    player.seek((pct / 100) * player.duration)
+  }
+}
+
+const stopSeekListeners = () => {
+  window.removeEventListener('mousemove', onSeekMove)
+  window.removeEventListener('mouseup', onSeekEnd)
+  window.removeEventListener('touchmove', onSeekMove)
+  window.removeEventListener('touchend', onSeekEnd)
+  window.removeEventListener('touchcancel', onSeekEnd)
+}
+
+const startSeekDrag = (e) => {
+  if (!player.audioElement || !player.duration) return
+  isSeeking.value = true
+  dragPercent.value = calcPercentFromEvent(e)
+  window.addEventListener('mousemove', onSeekMove)
+  window.addEventListener('mouseup', onSeekEnd)
+  window.addEventListener('touchmove', onSeekMove, { passive: true })
+  window.addEventListener('touchend', onSeekEnd)
+  window.addEventListener('touchcancel', onSeekEnd)
+}
+
 const prevTrack = async () => {
   if (player.prevTrack() && player.audioElement) {
     try {
@@ -479,9 +609,6 @@ const prevTrack = async () => {
   }
 }
 
-// 修复点：切下一曲时，判断 player.isPlaying 状态，而不是强制 play()
-// 注意：随机模式下 nextTrack 内部会推进本地乱序队列（队列见底时会先分页预取），
-// 因此仍需 await 等新歌曲就位后再取播放链接
 const nextTrack = async () => {
   if (await player.nextTrack() && player.audioElement) {
     try {
@@ -500,14 +627,9 @@ const nextTrack = async () => {
 
 const seekToLine = (time) => {
   if (player.audioElement) {
-    // 统一走 player.seek()：同步写 audio/store 并回执多设备同步
     player.seek(time)
-
     isUserScrolling = false
-    if (scrollTimeout) {
-      clearTimeout(scrollTimeout)
-      scrollTimeout = null
-    }
+    if (scrollTimeout) { clearTimeout(scrollTimeout); scrollTimeout = null }
   }
 }
 
@@ -535,14 +657,10 @@ const handleToggleCoverStyle = () => {
 const coverStyleClass = computed(() => {
   const baseClasses = 'transition-all duration-500 cursor-pointer'
   switch (player.coverStyleMode) {
-    case 0:
-      return `${baseClasses} rounded-2xl`
-    case 1:
-      return `${baseClasses} rounded-full`
-    case 2:
-      return `${baseClasses} rounded-full cover-spin`
-    default:
-      return `${baseClasses} rounded-2xl`
+    case 0: return `${baseClasses} rounded-2xl`
+    case 1: return `${baseClasses} rounded-full`
+    case 2: return `${baseClasses} rounded-full cover-spin`
+    default: return `${baseClasses} rounded-2xl`
   }
 })
 
@@ -552,7 +670,6 @@ const coverSpinStyle = computed(() => {
   }
   return {}
 })
-
 </script>
 
 <style scoped>
@@ -586,24 +703,88 @@ const coverSpinStyle = computed(() => {
 
 @media (orientation: landscape) and (max-height: 600px) {
   .player-detail-stack {
-    /* 1. 让控件区变宽，占满右侧容器分配的空间，消除左右多余的黄框（Margin） */
     --player-detail-width: 80%;
-    max-width: 420px; /* 给控件区一个合理的物理上限，避免在某些机型上拉得过长 */
+    max-width: 420px;
   }
-  
   .player-detail-cover {
-    /* 2. 将封面与控件区解绑，单独限制其大小，防止高度超出屏幕 */
     width: min(260px, 55vh) !important;
     max-width: min(260px, 55vh) !important;
   }
 }
 
+/* 外层渐隐遮罩与内层滚动分离，兼容 Safari / Chromium 99+ */
+.lyrics-mask-wrapper {
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 11%, #000 89%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 11%, #000 89%, transparent 100%);
+}
+
 .lyrics-scroll {
   -ms-overflow-style: none;
   scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
 }
 .lyrics-scroll::-webkit-scrollbar {
   display: none;
+}
+
+/* 跨浏览器内核歌词高亮与缩放（纯 transform: scale，兼容 Chromium 99+ / Safari 13+ / Firefox） */
+.lyric-line {
+  word-break: normal;
+  overflow-wrap: break-word;
+  transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.38s ease, color 0.38s ease;
+  will-change: transform, opacity;
+}
+
+.lyric-main-text {
+  font-size: clamp(19px, 4vw, 24px);
+}
+@media (orientation: landscape), (min-width: 768px) {
+  .lyric-main-text {
+    font-size: clamp(23px, 2.8vw, 32px);
+  }
+}
+
+.lyric-sub-text {
+  font-size: clamp(13px, 2.8vw, 16px);
+  opacity: 0.75;
+}
+@media (orientation: landscape), (min-width: 768px) {
+  .lyric-sub-text {
+    font-size: clamp(15px, 1.8vw, 20px);
+  }
+}
+
+.lyric-active {
+  color: #ffffff;
+  opacity: 1;
+  transform: scale(1.06);
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.35));
+}
+
+.lyric-near {
+  color: rgba(255, 255, 255, 0.65);
+  opacity: 0.65;
+  transform: scale(1);
+}
+
+.lyric-far {
+  color: rgba(255, 255, 255, 0.45);
+  opacity: 0.38;
+  transform: scale(0.98);
+}
+
+.lyric-near:hover,
+.lyric-far:hover {
+  opacity: 0.88;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.seek-thumb {
+  transform: translateY(-50%) scale(1);
+  transition: transform 0.15s ease;
+}
+.seek-thumb-dragging {
+  transform: translateY(-50%) scale(1.3);
 }
 
 .fade-slow-enter-active,
@@ -616,16 +797,11 @@ const coverSpinStyle = computed(() => {
 }
 
 @keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
 .cover-spin {
-  /** 旋转速度 */
   animation: spin 20s linear infinite;
 }
 </style>

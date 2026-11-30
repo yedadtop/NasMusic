@@ -90,11 +90,13 @@ const playAll = () => {
   }
 }
 
+import { DEFAULT_ALBUM_COVER } from '../utils/placeholderCover'
+
 const getCoverUrl = () => {
   if (album.value?.cover) {
     return album.value.cover
   }
-  return album.value?.id ? `https://picsum.photos/seed/${album.value.id}/300/300` : 'https://picsum.photos/300/300'
+  return DEFAULT_ALBUM_COVER
 }
 
 onMounted(() => {

@@ -1,26 +1,57 @@
 <template>
-  <div class="flex-1 overflow-y-auto px-4 sm:px-6 md:px-8 pt-4 pb-4 custom-scrollbar">
+  <div class="flex-1 overflow-y-auto px-4 sm:px-6 md:px-8 pt-3 pb-6 custom-scrollbar">
+    <!-- 顶部轻量汇总与快捷操作栏 -->
+    <div v-if="totalCount > 0 || !loading" class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-2 border-b border-gray-100">
+      <div class="flex items-center gap-2.5">
+        <h2 class="text-lg sm:text-xl font-bold text-gray-900">本地音乐</h2>
+        <span class="text-xs text-gray-400 font-medium tabular-nums">{{ totalCount }} 首</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button
+          @click="toggleOrdering"
+          class="flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium text-gray-600 bg-gray-100 hover:bg-gray-200 transition cursor-pointer"
+          title="切换排序方式"
+        >
+          <span>{{ ordering === '-added_at' ? '最近添加' : '按歌名' }}</span>
+        </button>
+        <button
+          v-if="tracks.length > 0"
+          @click="shufflePlayAll"
+          class="flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-medium text-white bg-[#0071e3] hover:bg-[#0062cc] transition cursor-pointer shadow-sm"
+        >
+          <span>随机播放</span>
+        </button>
+      </div>
+    </div>
+
     <div 
       v-for="(track, index) in tracks" 
       :key="track.id" 
       :data-track-id="track.id"
-      class="group flex items-center justify-between py-3 px-2 hover:bg-gray-50 rounded-lg transition cursor-pointer border-b border-gray-50"
+      class="group flex items-center justify-between py-2.5 px-2 hover:bg-gray-50 rounded-xl transition cursor-pointer border-b border-gray-50"
       :class="{ '!bg-blue-50': highlightedTrackId === track.id }"
       @click="playTrack(track, index)"
     >
       <div class="flex items-center flex-1 min-w-0">
-        <div class="w-10 h-10 sm:w-12 sm:h-12 bg-gray-200 rounded-md mr-3 sm:mr-4 shrink-0 overflow-hidden">
-          <img v-if="track.track_cover" :src="track.track_cover" alt="cover" loading="lazy" @error="$event.target.src = `https://picsum.photos/seed/${track.id}/100/100`" class="w-full h-full object-cover">
+        <div class="w-10 h-10 sm:w-12 sm:h-12 bg-gray-100 rounded-lg mr-3 sm:mr-4 shrink-0 overflow-hidden shadow-xs">
+          <img :src="track.track_cover || DEFAULT_TRACK_COVER" alt="cover" loading="lazy" @error="$event.target.src = DEFAULT_TRACK_COVER" class="w-full h-full object-cover">
         </div>
         <div class="flex flex-col truncate min-w-0">
-          <span class="font-medium text-sm sm:text-base truncate">{{ track.title }}</span>
-          <span class="text-xs text-gray-500 truncate">{{ track.artist_name }}</span>
+          <span class="font-medium text-sm sm:text-base truncate" :class="highlightedTrackId === track.id ? 'text-blue-600' : 'text-gray-900'">{{ track.title }}</span>
+          <span class="text-xs text-gray-500 truncate mt-0.5">{{ track.artist_name }}</span>
         </div>
       </div>
       <div class="hidden sm:block landscape:block w-24 md:w-1/4 text-sm text-gray-500 truncate mx-2">{{ track.album_title || '未知专辑' }}</div>
-      <div class="hidden md:block landscape:block w-1/6 text-sm text-gray-500 truncate">{{ formatDate(track.added_at) }}</div>
-      <div class="hidden lg:block landscape:block w-20 text-sm text-gray-500 text-center">{{ track.format || '-' }}</div>
-      <div class="w-16 sm:w-24 text-sm text-gray-500 text-right pr-2 sm:pr-4">{{ formatDuration(track.duration) }}</div>
+      <div class="hidden md:block landscape:block w-1/6 text-sm text-gray-400 truncate tabular-nums">{{ formatDate(track.added_at) }}</div>
+      <div class="hidden lg:flex landscape:flex w-20 justify-center">
+        <span
+          class="px-2 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wide"
+          :class="(track.format || '').toLowerCase() === 'flac' ? 'bg-blue-50 text-blue-600 border border-blue-200/70' : 'bg-gray-100 text-gray-500'"
+        >
+          {{ track.format || '-' }}
+        </span>
+      </div>
+      <div class="w-16 sm:w-20 text-sm text-gray-400 text-right pr-2 sm:pr-4 tabular-nums">{{ formatDuration(track.duration) }}</div>
       <div class="relative">
         <button 
           class="w-8 h-8 flex items-center justify-center text-gray-400 hover:text-black transition"
@@ -28,7 +59,11 @@
         >
           <span class="more-dots"><i></i><i></i><i></i></span>
         </button>
-        <div v-if="showingMoreMenu === track.id" class="absolute right-0 top-full mt-1 w-48 bg-white rounded-lg shadow-lg border border-gray-100 z-10">
+        <div
+          v-if="showingMoreMenu === track.id"
+          class="absolute right-0 w-44 bg-white rounded-xl shadow-xl border border-gray-100 z-20 py-1"
+          :class="index >= tracks.length - 2 && tracks.length > 3 ? 'bottom-full mb-1' : 'top-full mt-1'"
+        >
           <button
             class="w-full text-left px-4 py-2 text-sm hover:bg-gray-100 transition"
             @click.stop="downloadTrack(track)"
@@ -94,6 +129,7 @@ import EditTrackModal from '../components/EditTrackModal.vue'
 import AppleConfirmModal from '../components/AppleConfirmModal.vue'
 import AppleToast from '../components/AppleToast.vue'
 import { usePlayerStore } from '../stores/player'
+import { DEFAULT_TRACK_COVER } from '../utils/placeholderCover'
 
 const emit = defineEmits(['play'])
 const player = usePlayerStore()
@@ -103,6 +139,7 @@ const tracks = ref([])
 const loading = ref(false)
 const page = ref(1)
 const size = ref(50)
+const ordering = ref('-added_at')
 const highlightedTrackId = ref(null)
 
 watch(() => player.currentTrack?.id, (newId) => {
@@ -145,7 +182,7 @@ const fetchTracks = async () => {
     const params = {
       page: page.value,
       size: size.value,
-      ordering: '-added_at'
+      ordering: ordering.value
     }
     if (searchKeyword.value) {
       params.search = searchKeyword.value
@@ -202,6 +239,22 @@ const loadMore = () => {
 const playTrack = (track, index) => {
   if (player.currentTrack?.id === track.id) return
   emit('play', { track, index, tracks: tracks.value })
+}
+
+const toggleOrdering = () => {
+  ordering.value = ordering.value === '-added_at' ? 'title' : '-added_at'
+  page.value = 1
+  allLoaded.value = false
+  fetchTracks()
+}
+
+const shufflePlayAll = () => {
+  if (tracks.value.length === 0) return
+  const randomIdx = Math.floor(Math.random() * tracks.value.length)
+  if (player.playMode !== 'shuffle') {
+    player.playMode = 'shuffle'
+  }
+  emit('play', { track: tracks.value[randomIdx], index: randomIdx, tracks: tracks.value })
 }
 
 const formatDuration = (seconds) => {

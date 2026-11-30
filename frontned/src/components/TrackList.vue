@@ -8,8 +8,8 @@
       @click="$emit('play', { track, index })"
     >
       <div class="flex items-center flex-1 min-w-0">
-        <div class="w-10 h-10 sm:w-12 sm:h-12 bg-gray-200 rounded-md mr-3 sm:mr-4 shrink-0 overflow-hidden">
-          <img v-if="track.track_cover" :src="track.track_cover" alt="cover" loading="lazy" @error="$event.target.src = `https://picsum.photos/seed/${track.id}/100/100`" class="w-full h-full object-cover">
+        <div class="w-10 h-10 sm:w-12 sm:h-12 bg-gray-100 rounded-lg mr-3 sm:mr-4 shrink-0 overflow-hidden">
+          <img :src="track.track_cover || DEFAULT_TRACK_COVER" alt="cover" loading="lazy" @error="$event.target.src = DEFAULT_TRACK_COVER" class="w-full h-full object-cover">
         </div>
         <div class="flex flex-col truncate min-w-0">
           <span class="font-medium text-sm sm:text-base truncate">{{ track.title }}</span>
@@ -24,6 +24,8 @@
 </template>
 
 <script setup>
+import { DEFAULT_TRACK_COVER } from '../utils/placeholderCover'
+
 defineProps({
   tracks: {
     type: Array,

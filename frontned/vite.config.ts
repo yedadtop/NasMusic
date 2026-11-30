@@ -35,8 +35,12 @@ export default defineConfig({
         target: 'http://127.0.0.1:8000',
         changeOrigin: true
       },
-      // 音频流直连后端（STREAM_BASE_URL 现为同源相对路径，开发环境经此代理转发）
+      // 音频流与封面图直连后端（开发环境经此代理转发）
       '/stream': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true
+      },
+      '/media': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true
       }
