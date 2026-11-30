@@ -1,0 +1,91 @@
+use crate::state::AppState;
+use axum::{
+    extract::{Request, State},
+    http::{Method, StatusCode},
+    middleware::Next,
+    response::{IntoResponse, Response},
+    Json,
+};
+use serde_json::json;
+use subtle::ConstantTimeEq;
+
+/// 从 Authorization 头或 ?token= 查询参数中提取令牌
+pub fn extract_token(req: &Request) -> Option<String> {
+    if let Some(auth) = req
+        .headers()
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    {
+        if let Some(rest) = auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("Token ")) {
+            let t = rest.trim();
+            if !t.is_empty() {
+                return Some(t.to_string());
+            }
+        }
+    }
+    if let Some(query) = req.uri().query() {
+        for pair in query.split('&') {
+            if let Some((k, v)) = pair.split_once('=') {
+                if k == "token" && !v.is_empty() {
+                    return Some(
+                        percent_encoding::percent_decode_str(v)
+                            .decode_utf8_lossy()
+                            .to_string(),
+                    );
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 恒定时间比对令牌
+pub fn token_matches(expected: &str, provided: Option<&str>) -> bool {
+    if expected.is_empty() {
+        return true;
+    }
+    let Some(p) = provided else {
+        return false;
+    };
+    let a = expected.as_bytes();
+    let b = p.as_bytes();
+    a.len() == b.len() && bool::from(a.ct_eq(b))
+}
+
+/// 写操作鉴权中间件：GET/HEAD/OPTIONS 放行；特定只读 POST 接口豁免
+pub async fn token_auth_middleware(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let method = req.method();
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        return next.run(req).await;
+    }
+
+    let path = req.uri().path();
+    // 只对 /api/ 下的写操作启用鉴权（反代路径等透传）
+    if !path.starts_with("/api/") {
+        return next.run(req).await;
+    }
+
+    // 豁免：B 站歌曲歌词查询（POST 但纯只读）
+    let normalized = path.trim_end_matches('/');
+    if normalized == "/api/scraper/lyrics/bilibili" {
+        return next.run(req).await;
+    }
+
+    let expected = &state.config.api_token;
+    let provided = extract_token(&req);
+    if token_matches(expected, provided.as_deref()) {
+        return next.run(req).await;
+    }
+
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({
+            "detail": "访问令牌缺失或无效，请前往「设置」填写访问令牌"
+        })),
+    )
+        .into_response()
+}

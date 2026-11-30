@@ -1,0 +1,90 @@
+mod audio_tags;
+mod auth;
+mod config;
+mod db;
+mod routes;
+mod state;
+mod web;
+
+use clap::Parser;
+use config::Config;
+use state::AppState;
+use std::fs;
+use tracing_subscriber::EnvFilter;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+
+    let cfg = Config::parse();
+
+    // 确保媒体目录存在
+    fs::create_dir_all(cfg.media_dir.join("covers").join("tracks"))?;
+
+    let db_pool = db::init_db(&cfg.db_path)?;
+    let bind_addr = cfg.bind.clone();
+    let proxy_rules = cfg.parsed_proxy_rules();
+
+    tracing::info!("==================================================");
+    tracing::info!("  NasMusic (Rust Single-Binary Server)");
+    tracing::info!("  Listen : http://{}", bind_addr);
+    tracing::info!("  SQLite : {}", cfg.db_path.display());
+    tracing::info!("  Media  : {}", cfg.media_dir.display());
+    match &cfg.web_dir {
+        Some(d) => tracing::info!("  Web UI : external ({})", d.display()),
+        None => tracing::info!("  Web UI : embedded (built-in Vue SPA)"),
+    }
+    tracing::info!(
+        "  Auth   : {}",
+        if cfg.api_token.is_empty() {
+            "DISABLED"
+        } else {
+            "ENABLED (token configured)"
+        }
+    );
+    for r in &proxy_rules {
+        tracing::info!("  Proxy  : {} -> {}", r.prefix, r.target);
+    }
+    tracing::info!("==================================================");
+
+    let state = AppState::new(cfg, db_pool);
+    let app = routes::build_router(state);
+    // 在路由匹配前统一去掉尾部斜杠（兼容 Django 风格的 /api/tracks/ 与 /api/tracks）
+    let service = tower::Layer::layer(
+        &tower_http::normalize_path::NormalizePathLayer::trim_trailing_slash(),
+        app,
+    );
+
+    let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
+    axum::serve(listener, axum::ServiceExt::<axum::extract::Request>::into_make_service(service))
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
+
+    Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+    tracing::info!("Shutting down NasMusic server...");
+}

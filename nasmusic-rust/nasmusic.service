@@ -1,0 +1,16 @@
+[Unit]
+Description=NasMusic Local Music Server (Rust Single Binary)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/nasmusic
+ExecStart=/opt/nasmusic/nasmusic --bind 0.0.0.0:8000 --db-path /opt/nasmusic/db.sqlite3 --media-dir /opt/nasmusic/media
+# 部署时改成你自己的令牌，或用 --api-token 覆盖
+Environment=NASMUSIC_API_TOKEN=change_me
+Environment=RUST_LOG=info
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
