@@ -4,8 +4,10 @@ set -euo pipefail
 # Git Bash 会把 /data/... 当成本地路径改写，必须关掉
 export MSYS_NO_PATHCONV=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -W)"
-ADB="C:/Users/yedad/AppData/Local/Android/Sdk/platform-tools/adb.exe"
-SERIAL="${TV_HOST:-10.0.0.229}:5555"
+# adb 路径：可用 $ADB 直接指定，否则按 ANDROID_SDK_ROOT / ANDROID_HOME 推导
+ADB="${ADB:-${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/AppData/Local/Android/Sdk}}/platform-tools/adb.exe}"
+# 电视局域网地址，必须自己指定，例如：TV_HOST=192.168.1.50 ./install.sh
+SERIAL="${TV_HOST:?未设置 TV_HOST，请指定电视的局域网 IP，例如 TV_HOST=192.168.1.50 ./install.sh}:5555"
 APK="$HERE/app/build/outputs/apk/release/app-release.apk"
 
 "$ADB" start-server >/dev/null 2>&1 || true

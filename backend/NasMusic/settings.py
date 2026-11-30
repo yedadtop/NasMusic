@@ -8,7 +8,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-5m@tmc54+@19lrc98y^0fsvklo%%pr61ry(pj_0=3xmn70u6$g'
+# 生产环境通过环境变量 DJANGO_SECRET_KEY 注入；仓库里只保留占位值
+SECRET_KEY = os.environ.get(
+    'DJANGO_SECRET_KEY',
+    'django-insecure-dev-only-placeholder-change-in-production',
+)
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
@@ -40,7 +44,8 @@ INSTALLED_APPS = [
 #   - 请求头：Authorization: Bearer <令牌>
 #   - 或查询参数：?token=<令牌>
 # 可通过环境变量 NASMUSIC_API_TOKEN 覆盖；设为空字符串则停用校验
-NASMUSIC_API_TOKEN = os.environ.get('NASMUSIC_API_TOKEN', 'yfj020113')
+# 仓库里只放占位值，部署时务必用环境变量注入真实令牌
+NASMUSIC_API_TOKEN = os.environ.get('NASMUSIC_API_TOKEN', 'change_me')
 
 # Django REST Framework 配置 - 内网环境，禁用CSRF验证
 REST_FRAMEWORK = {

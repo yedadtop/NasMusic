@@ -71,8 +71,8 @@ APK 1.2MB，冷启动快，Android 9 上没有依赖冲突风险。
 ## 构建
 
 ```bash
-./build.sh          # 构建 + 安装到 10.0.0.229
-./build.sh build    # 只构建
+TV_HOST=192.168.1.50 ./build.sh          # 构建 + 安装到电视
+TV_HOST=192.168.1.50 ./build.sh build    # 只构建
 ```
 
 需要 JDK 17（`../.tools/jdk-17.0.20.1+1`）和 SDK platform 34。
@@ -82,7 +82,7 @@ APK 1.2MB，冷启动快，Android 9 上没有依赖冲突风险。
 
 ```bash
 # 日志
-TV_HOST=10.0.0.229 tools/venv/Scripts/python.exe -I tools/tv.py "logcat -s NasMusic"
+TV_HOST=192.168.1.50 tools/venv/Scripts/python.exe -I tools/tv.py "logcat -s NasMusic"
 ```
 
 改后端地址：应用内按 **MENU** 键。

@@ -9,10 +9,11 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -W)"
 ROOT="$(dirname "$HERE")"
-# JDK 17：优先本目录 .tools，其次 android tv 项目里那份（NasMusic 目录下没有）
-JDK="$ROOT/.tools/jdk-17.0.20.1+1"
-[ -d "$JDK" ] || JDK="C:/Users/yedad/workbuddy-ai/android tv/.tools/jdk-17.0.20.1+1"
-TV_HOST="${TV_HOST:-10.0.0.229}"
+# JDK 17：优先 $JDK_HOME，其次本仓库 .tools，最后 $HOME 下的 .tools
+JDK="${JDK_HOME:-$ROOT/.tools/jdk-17.0.20.1+1}"
+[ -d "$JDK" ] || JDK="${JDK_HOME:-$HOME/.tools/jdk-17.0.20.1+1}"
+# 电视局域网地址，必须自己指定，例如：TV_HOST=192.168.1.50 ./build.sh
+TV_HOST="${TV_HOST:?未设置 TV_HOST，请指定电视的局域网 IP，例如 TV_HOST=192.168.1.50 ./build.sh}"
 
 echo "==> Gradle 构建"
 cd "$HERE"
