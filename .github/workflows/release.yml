@@ -125,10 +125,47 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # 2b. 并行构建原生 Android TV APK（不依赖前端）
+  build-tv:
+    name: Build nasmusic-tv.apk
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Android TV Release APK
+        working-directory: nasmusic-tv
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --console=plain
+
+      - name: Stage APK
+        run: |
+          mkdir -p release-assets
+          cp nasmusic-tv/app/build/outputs/apk/release/app-release.apk release-assets/nasmusic-tv.apk
+          ls -lh release-assets/nasmusic-tv.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bin-nasmusic-tv.apk
+          path: release-assets/nasmusic-tv.apk
+          if-no-files-found: error
+          retention-days: 7
+
   # 3. 汇总校验和并自动发布到 GitHub Releases
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, build-tv]
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
     runs-on: ubuntu-latest
     steps:
@@ -157,4 +194,5 @@ jobs:
             dist-release/nasmusic-linux-x86_64-musl
             dist-release/nasmusic-linux-aarch64-musl
             dist-release/nasmusic-windows-x86_64.exe
+            dist-release/nasmusic-tv.apk
             dist-release/SHA256SUMS.txt
