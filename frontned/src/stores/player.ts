@@ -91,6 +91,9 @@ export const usePlayerStore = defineStore('player', () => {
   const isLoadingMore = ref(false)
   const refreshLibraryTrigger = ref(0)
   const coverStyleMode = ref(0)
+  // 当前在线歌曲实际命中的播放源信息（如 波点音乐 · 无损 FLAC / 本地曲库）
+  const currentOnlineSource = ref<any | null>(null)
+  const onlineLocalFirst = ref(true)
 
   // 本地快照的定时器与上次写进度的时间戳
   let persistTimer: number | null = null
@@ -201,6 +204,7 @@ export const usePlayerStore = defineStore('player', () => {
   function resetPlayer() {
     currentTrack.value = null
     currentTrackDetail.value = null
+    currentOnlineSource.value = null
     playlist.value = []
     currentIndex.value = -1
     isPlaying.value = false
@@ -234,6 +238,48 @@ export const usePlayerStore = defineStore('player', () => {
     } catch (error) {
       console.error('获取歌曲详情失败:', error)
     }
+  }
+
+  async function fetchOnlineLyrics(track: any) {
+    currentTrackDetail.value = null
+    const nid = track?.netease_id
+    if (!nid) {
+      currentTrackDetail.value = {
+        id: track?.id || `ncm_${Date.now()}`,
+        title: track?.title || '',
+        artist_name: track?.artist_name || '',
+        lyrics: '',
+        is_online: true
+      }
+      return
+    }
+    try {
+      const res = await request.get(`/discover/lyrics/${nid}/`)
+      currentTrackDetail.value = {
+        id: track.id,
+        title: track.title,
+        artist_name: track.artist_name || '',
+        lyrics: res.data?.lyrics || '',
+        is_online: true
+      }
+    } catch (error) {
+      console.error('获取在线歌词失败:', error)
+      currentTrackDetail.value = {
+        id: track.id,
+        title: track.title,
+        artist_name: track.artist_name || '',
+        lyrics: '',
+        is_online: true
+      }
+    }
+  }
+
+  function setOnlineSource(meta: any | null) {
+    currentOnlineSource.value = meta
+  }
+
+  function setOnlineLocalFirst(val: boolean) {
+    onlineLocalFirst.value = val
   }
 
   async function fetchBilibiliLyrics(title: string) {
@@ -310,7 +356,10 @@ export const usePlayerStore = defineStore('player', () => {
     }
     currentTime.value = 0
     duration.value = track.duration || 0
-    if (!track.is_bilibili) {
+    currentOnlineSource.value = track._resolvedSource || null
+    if (track.is_online) {
+      fetchOnlineLyrics(track)
+    } else if (!track.is_bilibili) {
       fetchTrackDetail(track.id)
     } else {
       fetchBilibiliLyrics(track.title)
@@ -532,7 +581,9 @@ export const usePlayerStore = defineStore('player', () => {
     isPlaying.value = false
 
     const track = snap.track
-    if (track.is_bilibili) {
+    if (track.is_online) {
+      fetchOnlineLyrics(track)
+    } else if (track.is_bilibili) {
       if (track.track_cover) {
         track._coverUrlSmall = getBiliImageUrl(track.track_cover, 'small')
         track._coverUrlLarge = getBiliImageUrl(track.track_cover, 'large')
@@ -584,7 +635,12 @@ export const usePlayerStore = defineStore('player', () => {
     isLoadingMore,
     refreshLibraryTrigger,
     coverStyleMode,
+    currentOnlineSource,
+    onlineLocalFirst,
     toggleCoverStyle,
+    setOnlineSource,
+    setOnlineLocalFirst,
+    fetchOnlineLyrics,
     fetchTrackDetail,
     fetchBilibiliLyrics,
     playTrack,

@@ -3,44 +3,41 @@
     <!-- 基础背景 -->
     <div class="absolute inset-0 bg-gradient-to-br from-gray-50 via-white to-blue-50"></div>
 
-    <!-- 整个页面作为单一滚动容器，添加了触底滚动监听 -->
+    <!-- 单一滚动容器 -->
     <div class="relative z-10 w-full h-full overflow-y-auto custom-scrollbar" @scroll="handleScroll" ref="scrollContainer">
       
-      <!-- 吸顶层：仅作为搜索框的悬浮容器 -->
+      <!-- 吸顶层：毛玻璃搜索框 -->
       <div class="sticky top-0 z-30 w-full flex justify-center pt-4 sm:pt-6 px-4 pb-2">
         <div class="w-full max-w-2xl" ref="searchContainer">
-          
-          <!-- 搜索框本体：高可读性毛玻璃效果 -->
           <div class="flex items-center bg-white/85 backdrop-blur-xl rounded-2xl shadow-lg border border-gray-200/70 px-4 py-3 hover:bg-white/95 focus-within:bg-white transition-colors">
             <Icon icon="mdi:magnify" class="w-6 h-6 text-gray-600 mr-3 shrink-0" />
             <input
               type="text"
-              placeholder="搜索歌曲、歌手或专辑..."
+              placeholder="搜索本地曲库、在线音乐或 Bilibili..."
               v-model="searchKeyword"
               @input="handleSearch"
               ref="searchInput"
-              class="bg-transparent outline-none flex-1 text-lg text-gray-800 placeholder-gray-500"
-              autofocus
+              class="bg-transparent outline-none flex-1 text-base sm:text-lg text-gray-800 placeholder-gray-500"
             >
             <button
               v-if="searchKeyword"
               @click="clearSearch"
-              class="ml-2 text-gray-500 hover:text-gray-700 transition p-1"
+              class="ml-2 text-gray-500 hover:text-gray-700 transition p-1 cursor-pointer"
             >
               <Icon icon="mdi:close-circle" class="w-5 h-5" />
             </button>
           </div>
-
         </div>
       </div>
 
-      <!-- 列表内容展示区 -->
-      <div class="px-4 sm:px-6 md:px-8 pb-8 pt-4">
+      <!-- 主内容区 -->
+      <div class="max-w-6xl mx-auto px-4 sm:px-6 md:px-8 pb-12 pt-3">
         
-        <!-- 0. 空输入状态：展示最近搜索历史 -->
-        <div v-if="!searchKeyword.trim()" class="max-w-2xl mx-auto pt-6">
-          <div v-if="searchHistory.length > 0">
-            <div class="flex items-center justify-between mb-3 px-1">
+        <!-- ==================== 0. 未输入关键词：发现推荐页 ==================== -->
+        <div v-if="!searchKeyword.trim()" class="space-y-8">
+          <!-- 最近搜索（紧凑展示） -->
+          <div v-if="searchHistory.length > 0" class="max-w-2xl mx-auto">
+            <div class="flex items-center justify-between mb-2 px-1">
               <span class="text-xs font-semibold text-gray-400 tracking-wide">最近搜索</span>
               <button @click="clearHistory" class="text-xs text-gray-400 hover:text-gray-600 transition cursor-pointer">清空</button>
             </div>
@@ -49,115 +46,527 @@
                 v-for="kw in searchHistory"
                 :key="kw"
                 @click="applyHistoryKeyword(kw)"
-                class="px-3.5 py-1.5 rounded-full bg-white/80 hover:bg-white border border-gray-200/70 text-sm text-gray-700 shadow-xs transition cursor-pointer"
+                class="px-3 py-1 rounded-full bg-white/85 hover:bg-white border border-gray-200/70 text-xs sm:text-sm text-gray-700 shadow-xs transition cursor-pointer"
               >
                 {{ kw }}
               </button>
             </div>
           </div>
-          <div v-else class="text-center py-16 text-gray-400 text-sm">
-            输入歌名、歌手或专辑，同时检索本地曲库与 Bilibili 在线音源
+
+          <!-- 发现加载态 -->
+          <div v-if="discoverLoading && !discoverLoaded" class="flex flex-col items-center justify-center py-16">
+            <div class="animate-spin rounded-full h-7 w-7 border-b-2 border-blue-500 mb-3"></div>
+            <span class="text-sm text-gray-400">正在加载音乐发现...</span>
           </div>
-        </div>
 
-        <!-- 1. 首次搜索全局 Loading -->
-        <div v-else-if="(localLoading || biliLoading) && localTracks.length === 0 && biliTracks.length === 0" class="flex flex-col items-center justify-center py-20">
-          <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500 mb-3"></div>
-          <span class="text-sm text-gray-500">
-            <template v-if="localLoading && biliLoading">正在搜索本地和B站音乐...</template>
-            <template v-else-if="localLoading">正在搜索本地音乐...</template>
-            <template v-else-if="biliLoading">正在搜索B站音乐...</template>
-          </span>
-        </div>
-
-        <!-- 2. 完全无结果 -->
-        <div v-else-if="!localLoading && !biliLoading && localTracks.length === 0 && biliTracks.length === 0 && searchKeyword" class="text-center py-20 text-gray-500">
-          未找到匹配的歌曲
-        </div>
-
-        <!-- 3. 结果展示区 -->
-        <template v-else>
-          <!-- 本地音乐列表 -->
-          <div v-if="localTracks.length > 0">
-            <div class="text-sm font-medium text-gray-600 mb-2 px-2 flex items-center">
-              本地音乐
-              <span v-if="localLoading" class="ml-2 text-xs text-blue-500">加载中...</span>
-            </div>
-            <div
-              v-for="(track, index) in localTracks"
-              :key="track.id"
-              :data-track-id="track.id"
-              class="group flex items-center justify-between py-3 px-2 hover:bg-white/50 rounded-lg transition cursor-pointer border-b border-gray-100/50 backdrop-blur-sm"
-              :class="{ '!bg-blue-50/80': highlightedTrackId === track.id }"
-              @click="playTrack(track, index, 'local')"
-            >
-              <div class="flex items-center flex-1 min-w-0">
-                <div class="w-10 h-10 sm:w-12 sm:h-12 bg-gray-100 rounded-lg mr-3 sm:mr-4 shrink-0 overflow-hidden">
-                  <img :src="track.track_cover || DEFAULT_TRACK_COVER" alt="cover" loading="lazy" @error="$event.target.src = DEFAULT_TRACK_COVER" class="w-full h-full object-cover">
+          <template v-else>
+            <!-- 登录后专属：每日推荐 -->
+            <section v-if="discover.logged_in && discover.daily_songs.length > 0">
+              <div class="flex items-center justify-between mb-3 px-1">
+                <div class="flex items-center gap-2">
+                  <span class="w-1.5 h-5 rounded-full bg-[#e7000b]"></span>
+                  <h2 class="text-base sm:text-lg font-bold text-gray-900">每日推荐</h2>
+                  <span class="text-xs text-gray-400">根据你的网易云账号生成</span>
                 </div>
-                <div class="flex flex-col truncate min-w-0">
-                  <span class="font-medium text-sm sm:text-base truncate">{{ track.title }}</span>
-                  <span class="text-xs text-gray-500 truncate">{{ track.artist_name }}</span>
+                <button
+                  @click="playOnlineList(discover.daily_songs, 0)"
+                  class="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-blue-50 text-blue-600 hover:bg-blue-100 text-xs font-medium transition cursor-pointer"
+                >
+                  <Icon icon="mdi:play" class="w-3.5 h-3.5" />
+                  <span>播放全部</span>
+                </button>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-1.5 bg-white/75 backdrop-blur-sm rounded-2xl p-2 sm:p-3 border border-gray-200/50">
+                <div
+                  v-for="(track, idx) in discover.daily_songs.slice(0, 10)"
+                  :key="track.id"
+                  @click="playOnlineList(discover.daily_songs, idx)"
+                  class="flex items-center justify-between py-2 px-2.5 hover:bg-white rounded-xl transition cursor-pointer"
+                >
+                  <div class="flex items-center flex-1 min-w-0 pr-2">
+                    <div class="w-10 h-10 rounded-lg bg-gray-100 overflow-hidden mr-3 shrink-0">
+                      <img
+                        :src="track.track_cover ? getNeteaseImageUrl(track.track_cover, 120) : DEFAULT_TRACK_COVER"
+                        alt=""
+                        loading="lazy"
+                        referrerpolicy="no-referrer"
+                        @error="$event.target.src = DEFAULT_TRACK_COVER"
+                        class="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-1.5">
+                        <span class="text-sm font-medium text-gray-900 truncate">{{ track.title }}</span>
+                        <span
+                          v-if="track.local_track_id"
+                          class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#e8f8f0] text-green-600 shrink-0"
+                        >本地</span>
+                      </div>
+                      <div class="text-xs text-gray-500 truncate">{{ track.artist_name }}</div>
+                    </div>
+                  </div>
+                  <button
+                    v-if="hasToken && !track.local_track_id"
+                    @click.stop="saveOnlineTrack(track)"
+                    :disabled="track.saving || track.saved"
+                    class="p-1.5 rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer shrink-0"
+                    :title="track.saved ? '已保存' : '保存到 NAS'"
+                  >
+                    <Icon v-if="track.saving" icon="mdi:loading" class="w-4 h-4 animate-spin" />
+                    <Icon v-else-if="track.saved" icon="mdi:check-circle" class="w-4 h-4 text-green-500" />
+                    <Icon v-else icon="mdi:content-save-outline" class="w-4 h-4" />
+                  </button>
                 </div>
               </div>
-              <div class="hidden sm:block w-24 md:w-1/4 text-sm text-gray-500 truncate mx-2">{{ track.album_title || '未知专辑' }}</div>
-              <div class="hidden md:block w-1/6 text-sm text-gray-500 truncate">{{ formatDate(track.added_at) }}</div>
-              <div class="hidden lg:block w-20 text-sm text-gray-500 text-center">{{ track.format || '-' }}</div>
-              <div class="w-16 sm:w-24 text-sm text-gray-500 text-right pr-2 sm:pr-4">{{ formatDuration(track.duration) }}</div>
-            </div>
-          </div>
+            </section>
 
-          <!-- B站单独加载提示 -->
-          <div v-if="biliLoading && biliTracks.length === 0" :class="{ 'mt-6': localTracks.length > 0 }" class="flex items-center justify-center py-6">
-            <div class="animate-spin rounded-full h-6 w-6 border-b-2 border-pink-400"></div>
-            <span class="ml-3 text-sm text-gray-500">正在检索 Bilibili...</span>
-          </div>
-
-          <!-- B站音乐列表 -->
-          <div v-if="biliTracks.length > 0" :class="{ 'mt-6': localTracks.length > 0 }">
-            <div class="text-sm font-medium text-gray-600 mb-2 px-2 flex items-center">
-              Bilibili 在线
-              <span v-if="biliLoading" class="ml-2 text-xs text-blue-500">加载中...</span>
-            </div>
-            <div
-              v-for="(track, index) in biliTracks"
-              :key="track.id"
-              :data-track-id="track.id"
-              class="group flex items-center justify-between py-3 px-2 hover:bg-white/50 rounded-lg transition cursor-pointer border-b border-gray-100/50 backdrop-blur-sm"
-              :class="{ '!bg-blue-50/80': highlightedTrackId === track.id }"
-              @click="playTrack(track, index, 'bili')"
-            >
-              <div class="flex items-center flex-1 min-w-0">
-                <div class="w-10 h-10 sm:w-12 sm:h-12 bg-gray-100 rounded-lg mr-3 sm:mr-4 shrink-0 overflow-hidden">
-                  <img :src="(track.track_cover ? (track.is_bilibili ? getBiliImageUrl(track.track_cover, 'small') : track.track_cover) : DEFAULT_TRACK_COVER)" alt="cover" loading="lazy" referrerpolicy="no-referrer" @error="$event.target.src = DEFAULT_TRACK_COVER" class="w-full h-full object-cover">
-                </div>
-                <div class="flex flex-col truncate min-w-0">
-                  <span class="font-medium text-sm sm:text-base truncate">{{ track.title }}</span>
-                  <span class="text-xs text-gray-500 truncate">{{ track.author }}</span>
+            <!-- 板块 1：推荐歌单 -->
+            <section v-if="discover.playlists.length > 0">
+              <div class="flex items-center justify-between mb-3 px-1">
+                <h2 class="text-base sm:text-lg font-bold text-gray-900">推荐歌单</h2>
+                <button
+                  @click="loadDiscoverHome(true)"
+                  class="text-xs text-gray-400 hover:text-gray-600 transition cursor-pointer"
+                >
+                  刷新
+                </button>
+              </div>
+              <div class="flex gap-3.5 overflow-x-auto pb-2 md:grid md:grid-cols-6 md:overflow-visible hide-scrollbar">
+                <div
+                  v-for="pl in discover.playlists.slice(0, 12)"
+                  :key="pl.id"
+                  @click="openDiscoverDetail('playlist', pl.id)"
+                  class="w-32 sm:w-36 md:w-auto shrink-0 group cursor-pointer"
+                >
+                  <div class="relative aspect-square rounded-2xl overflow-hidden bg-gray-100 shadow-sm group-hover:shadow-md transition-shadow">
+                    <img
+                      :src="pl.cover ? getNeteaseImageUrl(pl.cover, 300) : DEFAULT_TRACK_COVER"
+                      :alt="pl.name"
+                      loading="lazy"
+                      referrerpolicy="no-referrer"
+                      @error="$event.target.src = DEFAULT_TRACK_COVER"
+                      class="w-full h-full object-cover"
+                    />
+                    <div
+                      v-if="pl.play_count"
+                      class="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full bg-black/50 text-white text-[10px] font-medium backdrop-blur-sm"
+                    >
+                      {{ formatPlayCount(pl.play_count) }}
+                    </div>
+                  </div>
+                  <div class="mt-2 text-xs sm:text-[13px] font-medium text-gray-800 line-clamp-2 leading-snug group-hover:text-blue-600 transition-colors">
+                    {{ pl.name }}
+                  </div>
                 </div>
               </div>
-              <span v-if="track.duration" class="text-xs text-gray-400 tabular-nums shrink-0 mr-1 sm:mr-2">{{ track.duration }}</span>
-              <button
-                v-if="hasToken"
-                @click.stop="saveBiliTrack(track)"
-                :disabled="track.saving || track.saved"
-                class="ml-2 p-2 rounded-full transition shrink-0"
-                :class="track.saved ? 'text-green-500 cursor-default' : 'text-gray-400 hover:text-gray-600 hover:bg-black/5'"
-                :title="track.saved ? '已保存到音乐库' : '保存到音乐库'"
+            </section>
+
+            <!-- 板块 2：新碟上架 -->
+            <section v-if="discover.new_albums.length > 0">
+              <div class="flex items-center justify-between mb-3 px-1">
+                <h2 class="text-base sm:text-lg font-bold text-gray-900">新碟上架</h2>
+              </div>
+              <div class="flex gap-3.5 overflow-x-auto pb-2 md:grid md:grid-cols-6 md:overflow-visible hide-scrollbar">
+                <div
+                  v-for="al in discover.new_albums.slice(0, 12)"
+                  :key="al.id"
+                  @click="openDiscoverDetail('album', al.id)"
+                  class="w-32 sm:w-36 md:w-auto shrink-0 group cursor-pointer"
+                >
+                  <div class="relative aspect-square rounded-2xl overflow-hidden bg-gray-100 shadow-sm group-hover:shadow-md transition-shadow">
+                    <img
+                      :src="al.cover ? getNeteaseImageUrl(al.cover, 300) : DEFAULT_TRACK_COVER"
+                      :alt="al.name"
+                      loading="lazy"
+                      referrerpolicy="no-referrer"
+                      @error="$event.target.src = DEFAULT_TRACK_COVER"
+                      class="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div class="mt-2 text-xs sm:text-[13px] font-semibold text-gray-800 truncate group-hover:text-blue-600 transition-colors">
+                    {{ al.name }}
+                  </div>
+                  <div class="text-[11px] text-gray-400 truncate mt-0.5">
+                    {{ al.artist_name }}
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- 板块 3：热门榜单 -->
+            <section v-if="discover.toplists.length > 0">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-3 px-1">
+                <div class="flex items-center gap-2">
+                  <h2 class="text-base sm:text-lg font-bold text-gray-900 mr-1">热门榜单</h2>
+                  <button
+                    v-for="(tl, idx) in discover.toplists"
+                    :key="tl.id"
+                    @click="activeToplistIdx = idx"
+                    class="px-3 py-1 rounded-full text-xs font-medium transition cursor-pointer"
+                    :class="activeToplistIdx === idx ? 'bg-[#0071e3] text-white' : 'bg-white/80 text-gray-600 hover:bg-white border border-gray-200/70'"
+                  >
+                    {{ tl.name }}
+                  </button>
+                </div>
+                <div class="flex items-center gap-2" v-if="currentToplist">
+                  <button
+                    @click="playOnlineList(currentToplist.tracks, 0)"
+                    class="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-blue-50 text-blue-600 hover:bg-blue-100 text-xs font-medium transition cursor-pointer"
+                  >
+                    <Icon icon="mdi:play" class="w-3.5 h-3.5" />
+                    <span>播放榜单</span>
+                  </button>
+                  <button
+                    @click="openDiscoverDetail('playlist', currentToplist.id)"
+                    class="text-xs text-gray-500 hover:text-blue-600 transition cursor-pointer"
+                  >
+                    查看全部 →
+                  </button>
+                </div>
+              </div>
+
+              <div
+                v-if="currentToplist"
+                class="grid grid-cols-1 md:grid-cols-2 gap-1.5 bg-white/75 backdrop-blur-sm rounded-2xl p-2 sm:p-3 border border-gray-200/50"
               >
-                <Icon v-if="track.saving" icon="mdi:loading" class="w-5 h-5 animate-spin" />
-                <Icon v-else-if="track.saved" icon="mdi:check-circle" class="w-5 h-5" />
-                <Icon v-else icon="mdi:content-save-outline" class="w-5 h-5" />
-              </button>
+                <div
+                  v-for="(track, idx) in currentToplist.tracks"
+                  :key="track.id"
+                  @click="playOnlineList(currentToplist.tracks, idx)"
+                  class="flex items-center justify-between py-2 px-2.5 hover:bg-white rounded-xl transition cursor-pointer"
+                >
+                  <div class="flex items-center flex-1 min-w-0 pr-2">
+                    <span
+                      class="w-6 text-center text-xs font-bold tabular-nums shrink-0 mr-2"
+                      :class="idx < 3 ? 'text-orange-500' : 'text-gray-400'"
+                    >
+                      {{ idx + 1 }}
+                    </span>
+                    <div class="w-10 h-10 rounded-lg bg-gray-100 overflow-hidden mr-3 shrink-0">
+                      <img
+                        :src="track.track_cover ? getNeteaseImageUrl(track.track_cover, 120) : DEFAULT_TRACK_COVER"
+                        alt=""
+                        loading="lazy"
+                        referrerpolicy="no-referrer"
+                        @error="$event.target.src = DEFAULT_TRACK_COVER"
+                        class="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-1.5">
+                        <span class="text-sm font-medium text-gray-900 truncate">{{ track.title }}</span>
+                        <span
+                          v-if="track.local_track_id"
+                          class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#e8f8f0] text-green-600 shrink-0"
+                        >本地</span>
+                      </div>
+                      <div class="text-xs text-gray-500 truncate">{{ track.artist_name }}</div>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <span class="text-xs text-gray-400 tabular-nums">{{ formatDuration(track.duration) }}</span>
+                    <button
+                      v-if="hasToken && !track.local_track_id"
+                      @click.stop="saveOnlineTrack(track)"
+                      :disabled="track.saving || track.saved"
+                      class="p-1.5 rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer"
+                      :title="track.saved ? '已保存' : '保存到 NAS'"
+                    >
+                      <Icon v-if="track.saving" icon="mdi:loading" class="w-4 h-4 animate-spin" />
+                      <Icon v-else-if="track.saved" icon="mdi:check-circle" class="w-4 h-4 text-green-500" />
+                      <Icon v-else icon="mdi:content-save-outline" class="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- 板块 4：推荐新歌 -->
+            <section v-if="discover.new_songs.length > 0">
+              <div class="flex items-center justify-between mb-3 px-1">
+                <h2 class="text-base sm:text-lg font-bold text-gray-900">推荐新歌</h2>
+                <button
+                  @click="playOnlineList(discover.new_songs, 0)"
+                  class="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-blue-50 text-blue-600 hover:bg-blue-100 text-xs font-medium transition cursor-pointer"
+                >
+                  <Icon icon="mdi:play" class="w-3.5 h-3.5" />
+                  <span>播放全部</span>
+                </button>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-1.5 bg-white/75 backdrop-blur-sm rounded-2xl p-2 sm:p-3 border border-gray-200/50">
+                <div
+                  v-for="(track, idx) in discover.new_songs"
+                  :key="track.id"
+                  @click="playOnlineList(discover.new_songs, idx)"
+                  class="flex items-center justify-between py-2 px-2.5 hover:bg-white rounded-xl transition cursor-pointer"
+                >
+                  <div class="flex items-center flex-1 min-w-0 pr-2">
+                    <div class="w-10 h-10 rounded-lg bg-gray-100 overflow-hidden mr-3 shrink-0">
+                      <img
+                        :src="track.track_cover ? getNeteaseImageUrl(track.track_cover, 120) : DEFAULT_TRACK_COVER"
+                        alt=""
+                        loading="lazy"
+                        referrerpolicy="no-referrer"
+                        @error="$event.target.src = DEFAULT_TRACK_COVER"
+                        class="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-1.5">
+                        <span class="text-sm font-medium text-gray-900 truncate">{{ track.title }}</span>
+                        <span
+                          v-if="track.local_track_id"
+                          class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#e8f8f0] text-green-600 shrink-0"
+                        >本地</span>
+                      </div>
+                      <div class="text-xs text-gray-500 truncate">
+                        {{ track.artist_name }}<template v-if="track.album_title"> · {{ track.album_title }}</template>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <span class="text-xs text-gray-400 tabular-nums">{{ formatDuration(track.duration) }}</span>
+                    <button
+                      v-if="hasToken && !track.local_track_id"
+                      @click.stop="saveOnlineTrack(track)"
+                      :disabled="track.saving || track.saved"
+                      class="p-1.5 rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer"
+                      :title="track.saved ? '已保存' : '保存到 NAS'"
+                    >
+                      <Icon v-if="track.saving" icon="mdi:loading" class="w-4 h-4 animate-spin" />
+                      <Icon v-else-if="track.saved" icon="mdi:check-circle" class="w-4 h-4 text-green-500" />
+                      <Icon v-else icon="mdi:content-save-outline" class="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </template>
+        </div>
+
+        <!-- ==================== 1. 已输入关键词：聚合搜索结果 ==================== -->
+        <div v-else class="space-y-6">
+          <!-- 本地音乐（置顶） -->
+          <div v-if="localLoading && localTracks.length === 0" class="flex items-center justify-center py-6">
+            <div class="animate-spin rounded-full h-5 w-5 border-b-2 border-blue-500"></div>
+            <span class="ml-2.5 text-sm text-gray-500">正在检索本地曲库...</span>
+          </div>
+
+          <div v-if="localTracks.length > 0">
+            <div class="text-sm font-semibold text-gray-700 mb-2 px-2 flex items-center gap-2">
+              <span>本地音乐</span>
+              <span class="text-xs font-normal text-gray-400">{{ localCount }} 首</span>
+            </div>
+            <div class="bg-white/75 backdrop-blur-sm rounded-2xl p-1.5 sm:p-2 border border-gray-200/50 divide-y divide-gray-100/70">
+              <div
+                v-for="(track, index) in localTracks"
+                :key="track.id"
+                :data-track-id="track.id"
+                class="group flex items-center justify-between py-2.5 px-2 hover:bg-white rounded-xl transition cursor-pointer"
+                :class="{ '!bg-blue-50/80': highlightedTrackId === track.id }"
+                @click="playTrack(track, index, 'local')"
+              >
+                <div class="flex items-center flex-1 min-w-0">
+                  <div class="w-10 h-10 sm:w-11 sm:h-11 bg-gray-100 rounded-lg mr-3 shrink-0 overflow-hidden">
+                    <img :src="track.track_cover || DEFAULT_TRACK_COVER" alt="cover" loading="lazy" @error="$event.target.src = DEFAULT_TRACK_COVER" class="w-full h-full object-cover">
+                  </div>
+                  <div class="flex flex-col truncate min-w-0">
+                    <span class="font-medium text-sm sm:text-[15px] text-gray-900 truncate">{{ track.title }}</span>
+                    <span class="text-xs text-gray-500 truncate">{{ track.artist_name }}</span>
+                  </div>
+                </div>
+                <div class="hidden sm:block w-24 md:w-1/4 text-xs sm:text-sm text-gray-500 truncate mx-2">{{ track.album_title || '未知专辑' }}</div>
+                <div class="hidden lg:block w-16 text-xs text-gray-400 uppercase text-center">{{ track.format || '-' }}</div>
+                <div class="w-14 sm:w-20 text-xs sm:text-sm text-gray-400 text-right pr-2 tabular-nums">{{ formatDuration(track.duration) }}</div>
+              </div>
             </div>
           </div>
 
-          <!-- 本地分页加载更多时的底部提示 -->
-          <div v-if="localLoading && localTracks.length > 0" class="flex items-center justify-center py-4">
-            <div class="animate-spin rounded-full h-5 w-5 border-b-2 border-blue-500"></div>
-            <span class="ml-3 text-sm text-gray-500">正在加载更多...</span>
+          <!-- 在线搜索 Tab 切换栏 -->
+          <div>
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3 px-1">
+              <div class="flex items-center gap-2">
+                <button
+                  @click="switchSearchTab('online')"
+                  class="px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-medium transition cursor-pointer"
+                  :class="activeSearchTab === 'online' ? 'bg-[#0071e3] text-white shadow-xs' : 'bg-white/85 text-gray-600 hover:bg-white border border-gray-200/70'"
+                >
+                  在线曲库
+                  <span v-if="onlineTotal > 0" class="ml-1 opacity-80 text-xs">({{ onlineTotal }})</span>
+                </button>
+                <button
+                  @click="switchSearchTab('bili')"
+                  class="px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-medium transition cursor-pointer"
+                  :class="activeSearchTab === 'bili' ? 'bg-[#fb64b6] text-white shadow-xs' : 'bg-white/85 text-gray-600 hover:bg-white border border-gray-200/70'"
+                >
+                  Bilibili 原生
+                  <span v-if="biliCount > 0" class="ml-1 opacity-80 text-xs">({{ biliCount }})</span>
+                </button>
+              </div>
+
+              <!-- B站过滤状态栏（切到 B站 Tab 时显示） -->
+              <div v-if="activeSearchTab === 'bili'" class="flex flex-wrap items-center gap-1.5 text-xs">
+                <span
+                  v-if="!biliBypassFilter && biliMeta.append_keyword"
+                  class="px-2 py-0.5 rounded-full bg-blue-50 text-blue-600"
+                >
+                  附加: {{ biliMeta.append_keyword }}
+                </span>
+                <span
+                  v-if="!biliBypassFilter && biliMeta.max_duration_min > 0"
+                  class="px-2 py-0.5 rounded-full bg-gray-100 text-gray-600"
+                >
+                  ≤{{ biliMeta.max_duration_min }}分钟
+                </span>
+                <span
+                  v-if="!biliBypassFilter && biliMeta.filtered_out > 0"
+                  class="px-2 py-0.5 rounded-full bg-gray-100 text-gray-500"
+                >
+                  已过滤 {{ biliMeta.filtered_out }} 条
+                </span>
+                <span
+                  v-if="!biliBypassFilter && biliMeta.fallback_used"
+                  class="px-2 py-0.5 rounded-full bg-[#fff7ed] text-orange-500"
+                >
+                  附加词无结果，已回落原词
+                </span>
+                <button
+                  @click="toggleBiliBypassFilter"
+                  class="px-2.5 py-0.5 rounded-full border border-gray-200 bg-white text-gray-600 hover:text-blue-600 hover:border-blue-200 transition cursor-pointer"
+                >
+                  {{ biliBypassFilter ? '恢复过滤规则' : '本次关闭过滤' }}
+                </button>
+              </div>
+            </div>
+
+            <!-- Tab 1：在线曲库（网易云精准结果） -->
+            <div v-show="activeSearchTab === 'online'">
+              <div v-if="onlineLoading && onlineTracks.length === 0" class="flex items-center justify-center py-12">
+                <div class="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-500"></div>
+                <span class="ml-3 text-sm text-gray-500">正在检索在线曲库...</span>
+              </div>
+              <div v-else-if="!onlineLoading && onlineTracks.length === 0" class="text-center py-12 text-sm text-gray-400">
+                未找到匹配的在线歌曲
+              </div>
+              <div v-else class="bg-white/75 backdrop-blur-sm rounded-2xl p-1.5 sm:p-2 border border-gray-200/50 divide-y divide-gray-100/70">
+                <div
+                  v-for="(track, index) in onlineTracks"
+                  :key="track.id"
+                  @click="playOnlineList(onlineTracks, index)"
+                  class="group flex items-center justify-between py-2.5 px-2 hover:bg-white rounded-xl transition cursor-pointer"
+                >
+                  <div class="flex items-center flex-1 min-w-0 pr-2">
+                    <div class="w-10 h-10 sm:w-11 sm:h-11 bg-gray-100 rounded-lg mr-3 shrink-0 overflow-hidden">
+                      <img
+                        :src="track.track_cover ? getNeteaseImageUrl(track.track_cover, 120) : DEFAULT_TRACK_COVER"
+                        alt="cover"
+                        loading="lazy"
+                        referrerpolicy="no-referrer"
+                        @error="$event.target.src = DEFAULT_TRACK_COVER"
+                        class="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-1.5 min-w-0">
+                        <span class="font-medium text-sm sm:text-[15px] text-gray-900 truncate">{{ track.title }}</span>
+                        <span
+                          v-if="track.local_track_id"
+                          class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#e8f8f0] text-green-600 shrink-0"
+                        >本地</span>
+                      </div>
+                      <div class="text-xs text-gray-500 truncate">{{ track.artist_name }}</div>
+                    </div>
+                  </div>
+                  <div class="hidden sm:block w-28 md:w-1/4 text-xs sm:text-sm text-gray-500 truncate mx-2">
+                    {{ track.album_title || '-' }}
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <span class="text-xs text-gray-400 tabular-nums w-10 text-right">{{ formatDuration(track.duration) }}</span>
+                    <button
+                      v-if="hasToken && !track.local_track_id"
+                      @click.stop="saveOnlineTrack(track)"
+                      :disabled="track.saving || track.saved"
+                      class="p-2 rounded-full transition cursor-pointer"
+                      :class="track.saved ? 'text-green-500 cursor-default' : 'text-gray-400 hover:text-gray-700 hover:bg-gray-100'"
+                      :title="track.saved ? '已保存到音乐库' : '保存到 NAS 曲库'"
+                    >
+                      <Icon v-if="track.saving" icon="mdi:loading" class="w-4 h-4 animate-spin" />
+                      <Icon v-else-if="track.saved" icon="mdi:check-circle" class="w-4 h-4" />
+                      <Icon v-else icon="mdi:content-save-outline" class="w-4 h-4" />
+                    </button>
+                    <span v-else-if="hasToken && track.local_track_id" class="p-2 text-green-500" title="已在本地曲库中">
+                      <Icon icon="mdi:check-circle" class="w-4 h-4" />
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 在线搜索分页加载更多 -->
+              <div v-if="onlineHasMore && onlineTracks.length > 0" class="flex justify-center mt-4">
+                <button
+                  @click="loadMoreOnline"
+                  :disabled="onlineLoading"
+                  class="px-5 py-2 rounded-full bg-white border border-gray-200 text-xs sm:text-sm text-gray-600 hover:text-blue-600 hover:border-blue-200 transition cursor-pointer disabled:opacity-50"
+                >
+                  {{ onlineLoading ? '加载中...' : '加载更多结果' }}
+                </button>
+              </div>
+            </div>
+
+            <!-- Tab 2：Bilibili 原生搜索 -->
+            <div v-show="activeSearchTab === 'bili'">
+              <div v-if="biliLoading && biliTracks.length === 0" class="flex items-center justify-center py-12">
+                <div class="animate-spin rounded-full h-6 w-6 border-b-2 border-pink-400"></div>
+                <span class="ml-3 text-sm text-gray-500">正在检索 Bilibili...</span>
+              </div>
+              <div v-else-if="!biliLoading && biliTracks.length === 0" class="text-center py-12 text-sm text-gray-400">
+                未找到匹配的 Bilibili 视频
+              </div>
+              <div v-else class="bg-white/75 backdrop-blur-sm rounded-2xl p-1.5 sm:p-2 border border-gray-200/50 divide-y divide-gray-100/70">
+                <div
+                  v-for="(track, index) in biliTracks"
+                  :key="track.id"
+                  :data-track-id="track.id"
+                  class="group flex items-center justify-between py-2.5 px-2 hover:bg-white rounded-xl transition cursor-pointer"
+                  :class="{ '!bg-blue-50/80': highlightedTrackId === track.id }"
+                  @click="playTrack(track, index, 'bili')"
+                >
+                  <div class="flex items-center flex-1 min-w-0 pr-2">
+                    <div class="w-10 h-10 sm:w-11 sm:h-11 bg-gray-100 rounded-lg mr-3 shrink-0 overflow-hidden">
+                      <img
+                        :src="track.track_cover ? getBiliImageUrl(track.track_cover, 'small') : DEFAULT_TRACK_COVER"
+                        alt="cover"
+                        loading="lazy"
+                        referrerpolicy="no-referrer"
+                        @error="$event.target.src = DEFAULT_TRACK_COVER"
+                        class="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div class="flex flex-col truncate min-w-0">
+                      <span class="font-medium text-sm sm:text-[15px] text-gray-900 truncate">{{ track.title }}</span>
+                      <span class="text-xs text-gray-500 truncate">{{ track.author }}</span>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <span v-if="track.original_duration" class="text-xs text-gray-400 tabular-nums">{{ track.original_duration }}</span>
+                    <button
+                      v-if="hasToken"
+                      @click.stop="saveBiliTrack(track)"
+                      :disabled="track.saving || track.saved"
+                      class="p-2 rounded-full transition cursor-pointer"
+                      :class="track.saved ? 'text-green-500 cursor-default' : 'text-gray-400 hover:text-gray-700 hover:bg-gray-100'"
+                      :title="track.saved ? '已保存到音乐库' : '保存到音乐库'"
+                    >
+                      <Icon v-if="track.saving" icon="mdi:loading" class="w-4 h-4 animate-spin" />
+                      <Icon v-else-if="track.saved" icon="mdi:check-circle" class="w-4 h-4" />
+                      <Icon v-else icon="mdi:content-save-outline" class="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
-        </template>
+        </div>
 
       </div>
     </div>
@@ -168,14 +577,21 @@
 </template>
 
 <script setup>
-import { ref, onActivated, onDeactivated, nextTick } from 'vue'
+import { ref, reactive, computed, onMounted, onActivated, onDeactivated } from 'vue'
+import { useRouter } from 'vue-router'
 import { Icon } from '@iconify/vue'
-import request from '../api'
-import { getBiliImageUrl } from '../api'
+import request, { getBiliImageUrl, getNeteaseImageUrl } from '../api'
 import AppleToast from '../components/AppleToast.vue'
 import { useTokenExists } from '../composables/useTokenExists'
+import { usePlayerStore } from '../stores/player'
 import { DEFAULT_TRACK_COVER } from '../utils/placeholderCover'
 
+const emit = defineEmits(['play'])
+const router = useRouter()
+const hasToken = useTokenExists()
+const player = usePlayerStore()
+
+// ===== 搜索历史 =====
 const SEARCH_HISTORY_KEY = 'nasmusic_search_history'
 const loadSearchHistory = () => {
   try {
@@ -205,140 +621,206 @@ const applyHistoryKeyword = (kw) => {
   handleSearch()
 }
 
-const emit = defineEmits(['play'])
-const hasToken = useTokenExists()
+// ===== 首页发现推荐 =====
+const discoverLoading = ref(false)
+const discoverLoaded = ref(false)
+const activeToplistIdx = ref(0)
+const discover = reactive({
+  logged_in: false,
+  daily_songs: [],
+  playlists: [],
+  new_albums: [],
+  toplists: [],
+  new_songs: [],
+})
 
-const localTracks = ref([])
-const biliTracks = ref([])
-const page = ref(1)
-const size = ref(50)
-const highlightedTrackId = ref(null)
-const localCount = ref(0)
-const biliCount = ref(0)
+const currentToplist = computed(() => discover.toplists[activeToplistIdx.value] || null)
+
+const decorateOnlineTrack = (t) => ({
+  ...t,
+  saving: false,
+  saved: !!t.local_track_id,
+})
+
+const loadDiscoverHome = async (force = false) => {
+  if (discoverLoading.value) return
+  if (discoverLoaded.value && !force) return
+  discoverLoading.value = true
+  try {
+    const res = await request.get('/discover/home/', { timeout: 20000 })
+    const d = res.data || {}
+    discover.logged_in = !!d.logged_in
+    discover.daily_songs = (d.daily_songs || []).map(decorateOnlineTrack)
+    discover.playlists = d.playlists || []
+    discover.new_albums = d.new_albums || []
+    discover.toplists = (d.toplists || []).map((tl) => ({
+      ...tl,
+      tracks: (tl.tracks || []).map(decorateOnlineTrack),
+    }))
+    discover.new_songs = (d.new_songs || []).map(decorateOnlineTrack)
+    discoverLoaded.value = true
+  } catch (err) {
+    console.error('加载发现页失败:', err)
+  } finally {
+    discoverLoading.value = false
+  }
+}
+
+const openDiscoverDetail = (type, id) => {
+  router.push(`/discover/${type}/${id}`)
+}
+
+// ===== 搜索状态 =====
 const searchKeyword = ref('')
-const allLoaded = ref(false)
+const activeSearchTab = ref('online') // 'online' | 'bili'
 const searchInput = ref(null)
 const scrollContainer = ref(null)
-const searchTimer = ref(null)
+const searchContainer = ref(null)
+const highlightedTrackId = ref(null)
 const scrollPosition = ref(0)
+let searchTimer = null
 let currentController = null
-const MAX_CACHE_SIZE = 20
-const CACHE_TTL = 5 * 60 * 1000
-const searchCache = new Map()
-const getFallbackImageUrl = () => DEFAULT_TRACK_COVER
 
-const cleanExpiredCache = () => {
-  const now = Date.now()
-  for (const [key, value] of searchCache.entries()) {
-    if (now - value.timestamp > CACHE_TTL) {
-      searchCache.delete(key)
-    }
-  }
-}
+// 本地搜索
+const localTracks = ref([])
+const localCount = ref(0)
+const localPage = ref(1)
+const localAllLoaded = ref(false)
+const localLoading = ref(false)
 
-// 处理触底滚动，触发加载更多
-const handleScroll = (e) => {
-  const { scrollTop, clientHeight, scrollHeight } = e.target
-  // 当距离底部小于 50px 时，尝试加载下一页数据
-  if (scrollTop + clientHeight >= scrollHeight - 50) {
-    loadMore()
-  }
-}
+// 网易云在线搜索
+const onlineTracks = ref([])
+const onlineTotal = ref(0)
+const onlinePage = ref(1)
+const onlineHasMore = ref(false)
+const onlineLoading = ref(false)
+
+// B站原生搜索
+const biliTracks = ref([])
+const biliCount = ref(0)
+const biliLoading = ref(false)
+const biliSearchedKeyword = ref('')
+const biliBypassFilter = ref(false)
+const biliMeta = reactive({
+  append_keyword: '',
+  filtered_out: 0,
+  fallback_used: false,
+  max_duration_min: 0,
+})
 
 const handleSearch = () => {
-  if (searchTimer.value) {
-    clearTimeout(searchTimer.value)
-    searchTimer.value = null
+  if (searchTimer) {
+    clearTimeout(searchTimer)
+    searchTimer = null
   }
-  searchTimer.value = setTimeout(() => {
+  searchTimer = setTimeout(() => {
     if (currentController) {
       currentController.abort()
       currentController = null
     }
-    currentController = new AbortController()
-    page.value = 1
-    allLoaded.value = false
-
-    const keyword = searchKeyword.value.trim()
-    if (keyword) {
-      saveSearchHistory(keyword)
-      const cached = searchCache.get(keyword)
-      if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
-        localTracks.value = cached.localTracks
-        biliTracks.value = cached.biliTracks
-        localCount.value = cached.localCount
-        biliCount.value = cached.biliCount
-        return
-      }
+    const kw = searchKeyword.value.trim()
+    if (!kw) {
+      resetSearchResults()
+      return
     }
+    saveSearchHistory(kw)
+    currentController = new AbortController()
+    localPage.value = 1
+    localAllLoaded.value = false
+    onlinePage.value = 1
+    onlineHasMore.value = false
+    biliSearchedKeyword.value = ''
+    biliBypassFilter.value = false
 
-    fetchTracks(currentController.signal)
-  }, 500)
+    fetchLocalTracks(currentController.signal)
+    fetchOnlineTracks(currentController.signal, 1)
+    if (activeSearchTab.value === 'bili') {
+      fetchBiliTracks(currentController.signal)
+    }
+  }, 450)
 }
 
-const getCacheKey = (keyword, source) => `${source}_${keyword}`
-
-const setCache = (keyword, localData, biliData) => {
-  cleanExpiredCache()
-  if (searchCache.size >= MAX_CACHE_SIZE) {
-    const firstKey = searchCache.keys().next().value
-    if (firstKey !== undefined) searchCache.delete(firstKey)
-  }
-  searchCache.set(keyword, {
-    localTracks: localData.tracks,
-    localCount: localData.count,
-    biliTracks: biliData.tracks,
-    biliCount: biliData.count,
-    timestamp: Date.now()
-  })
+const resetSearchResults = () => {
+  localTracks.value = []
+  localCount.value = 0
+  onlineTracks.value = []
+  onlineTotal.value = 0
+  onlineHasMore.value = false
+  biliTracks.value = []
+  biliCount.value = 0
+  biliSearchedKeyword.value = ''
 }
-
-const localLoading = ref(false)
-const biliLoading = ref(false)
 
 const fetchLocalTracks = async (signal) => {
   if (localLoading.value) return
   localLoading.value = true
   try {
-    const params = {
-      page: page.value,
-      size: size.value,
-      ordering: '-added_at'
+    const res = await request
+      .get('/tracks/', {
+        params: {
+          page: localPage.value,
+          size: 50,
+          ordering: '-added_at',
+          search: searchKeyword.value.trim(),
+        },
+        signal,
+      })
+      .catch(() => ({ data: { results: [], count: 0 } }))
+    const rows = res.data?.results || []
+    localTracks.value = localPage.value > 1 ? [...localTracks.value, ...rows] : rows
+    localCount.value = res.data?.count || localTracks.value.length
+    if (rows.length < 50 || !res.data?.next) {
+      localAllLoaded.value = true
     }
-    if (searchKeyword.value) {
-      params.search = searchKeyword.value
+  } catch (err) {
+    if (err.name !== 'CanceledError' && err.name !== 'AbortError') {
+      console.error('搜索本地曲库失败:', err)
     }
-
-    const localRes = await request.get('/tracks/', { params, signal }).catch(() => ({ data: { results: [], count: 0 } }))
-
-    const localResults = localRes.data.results || []
-
-    if (page.value > 1) {
-      localTracks.value = [...localTracks.value, ...localResults]
-    } else {
-      localTracks.value = localResults
-    }
-
-    localCount.value = localRes.data.count || localTracks.value.length
-
-    if (localResults.length < size.value || !localRes.data.next) {
-      allLoaded.value = true
-    }
-  } catch (error) {
-    if (error.name === 'CanceledError' || error.name === 'AbortError') return
-    console.error('获取本地歌曲列表失败:', error)
   } finally {
     localLoading.value = false
   }
 }
 
+const fetchOnlineTracks = async (signal, pageNum = 1) => {
+  onlineLoading.value = true
+  try {
+    const res = await request
+      .get('/discover/search/', {
+        params: { q: searchKeyword.value.trim(), page: pageNum, limit: 25 },
+        signal,
+        timeout: 15000,
+      })
+      .catch(() => ({ data: { results: [], total: 0, has_more: false } }))
+    const rows = (res.data?.results || []).map(decorateOnlineTrack)
+    onlineTracks.value = pageNum > 1 ? [...onlineTracks.value, ...rows] : rows
+    onlineTotal.value = res.data?.total || onlineTracks.value.length
+    onlineHasMore.value = !!res.data?.has_more
+    onlinePage.value = pageNum
+  } catch (err) {
+    if (err.name !== 'CanceledError' && err.name !== 'AbortError') {
+      console.error('在线曲库搜索失败:', err)
+    }
+  } finally {
+    onlineLoading.value = false
+  }
+}
+
+const loadMoreOnline = () => {
+  if (onlineLoading.value || !onlineHasMore.value) return
+  fetchOnlineTracks(undefined, onlinePage.value + 1)
+}
+
 const fetchBiliTracks = async (signal) => {
+  const kw = searchKeyword.value.trim()
+  if (!kw) return
   biliLoading.value = true
   try {
-    const keyword = searchKeyword.value.trim()
-    const biliRes = await request.get('/scraper/bili/search/', { params: { keyword }, signal }).catch(() => ({ data: { results: [], count: 0 } }))
-
-    const biliResults = (biliRes.data.results || []).map(item => ({
+    const params = { keyword: kw }
+    if (biliBypassFilter.value) params.raw = '1'
+    const res = await request
+      .get('/scraper/bili/search/', { params, signal, timeout: 15000 })
+      .catch(() => ({ data: { results: [], count: 0 } }))
+    biliTracks.value = (res.data?.results || []).map((item) => ({
       id: item.bvid,
       title: item.title,
       author: item.author,
@@ -349,60 +831,44 @@ const fetchBiliTracks = async (signal) => {
       bvid: item.bvid,
       original_duration: item.duration,
       saving: false,
-      saved: false
+      saved: false,
     }))
-
-    biliTracks.value = biliResults
-    biliCount.value = biliRes.data.count || biliTracks.value.length
-  } catch (error) {
-    if (error.name === 'CanceledError' || error.name === 'AbortError') return
-    console.error('获取B站歌曲列表失败:', error)
+    biliCount.value = res.data?.count || biliTracks.value.length
+    biliMeta.append_keyword = res.data?.append_keyword || ''
+    biliMeta.filtered_out = res.data?.filtered_out || 0
+    biliMeta.fallback_used = !!res.data?.fallback_used
+    biliMeta.max_duration_min = res.data?.max_duration_min || 0
+    biliSearchedKeyword.value = kw
+  } catch (err) {
+    if (err.name !== 'CanceledError' && err.name !== 'AbortError') {
+      console.error('B站搜索失败:', err)
+    }
   } finally {
     biliLoading.value = false
   }
 }
 
-const fetchTracks = async (signal) => {
-  if (!searchKeyword.value.trim()) {
-    localTracks.value.length = 0
-    biliTracks.value.length = 0
-    localCount.value = 0
-    biliCount.value = 0
-    return
-  }
-
-  if (page.value === 1) {
-    localTracks.value.length = 0
-    biliTracks.value.length = 0
-  }
-
-  const keyword = searchKeyword.value.trim()
-
-  const localPromise = fetchLocalTracks(signal).then(() => ({
-    tracks: [...localTracks.value],
-    count: localCount.value
-  }))
-
-  const biliPromise = fetchBiliTracks(signal).then(() => ({
-    tracks: [...biliTracks.value],
-    count: biliCount.value
-  }))
-
-  const [localData, biliData] = await Promise.allSettled([localPromise, biliPromise])
-
-  if (localData.status === 'fulfilled' && biliData.status === 'fulfilled') {
-    if (localData.value.count > 0 || biliData.value.count > 0) {
-      setCache(keyword, localData.value, biliData.value)
-    }
+const switchSearchTab = (tab) => {
+  activeSearchTab.value = tab
+  const kw = searchKeyword.value.trim()
+  if (tab === 'bili' && kw && biliSearchedKeyword.value !== kw) {
+    fetchBiliTracks()
   }
 }
 
-const loadMore = () => {
-  // 确保前一次加载完成，并且还有数据可加载时才触发
-  if (!allLoaded.value && !localLoading.value && localTracks.value.length > 0) {
-    page.value++
-    const controller = new AbortController()
-    fetchTracks(controller.signal)
+const toggleBiliBypassFilter = () => {
+  biliBypassFilter.value = !biliBypassFilter.value
+  fetchBiliTracks()
+}
+
+const handleScroll = (e) => {
+  if (!searchKeyword.value.trim()) return
+  const { scrollTop, clientHeight, scrollHeight } = e.target
+  if (scrollTop + clientHeight >= scrollHeight - 60) {
+    if (!localAllLoaded.value && !localLoading.value && localTracks.value.length > 0) {
+      localPage.value++
+      fetchLocalTracks()
+    }
   }
 }
 
@@ -410,7 +876,12 @@ const playTrack = (track, index, source) => {
   emit('play', { track, index, tracks: source === 'bili' ? biliTracks.value : localTracks.value, source })
 }
 
-// --- 保存B站歌曲到音乐库 ---
+const playOnlineList = (list, index) => {
+  if (!list || !list[index]) return
+  emit('play', { track: list[index], index, tracks: list, source: 'online' })
+}
+
+// ===== 保存歌曲到 NAS =====
 const toastVisible = ref(false)
 const toastMessage = ref('')
 const toastType = ref('success')
@@ -421,19 +892,53 @@ const showToast = (message, type = 'success') => {
   toastVisible.value = true
 }
 
+const saveOnlineTrack = async (track) => {
+  if (track.saving || track.saved) return
+  track.saving = true
+  try {
+    const res = await request.post(
+      '/online/download/',
+      {
+        netease_id: track.netease_id,
+        title: track.title,
+        artist_name: track.artist_name,
+        album_title: track.album_title,
+        track_cover: track.track_cover,
+        duration_ms: track.duration_ms || Math.round((track.duration || 0) * 1000),
+      },
+      { timeout: 180000 }
+    )
+    track.saved = true
+    if (res.data?.track_id) {
+      track.local_track_id = res.data.track_id
+      track.local_format = res.data.format || 'mp3'
+    }
+    showToast(res.data?.message || '已保存到音乐库', 'success')
+    player.triggerLibraryRefresh()
+  } catch (err) {
+    showToast(err?.response?.data?.message || '保存失败，请稍后重试', 'error')
+  } finally {
+    track.saving = false
+  }
+}
+
 const saveBiliTrack = async (track) => {
   if (track.saving || track.saved) return
   track.saving = true
   try {
-    // 后端需要完整下载音频文件，耗时较长，单独放宽超时时间
-    const res = await request.post('/scraper/bili/download/', {
-      bvid: track.bvid,
-      title: track.title,
-      author: track.author,
-      cover: track.track_cover
-    }, { timeout: 180000 })
+    const res = await request.post(
+      '/scraper/bili/download/',
+      {
+        bvid: track.bvid,
+        title: track.title,
+        author: track.author,
+        cover: track.track_cover,
+      },
+      { timeout: 180000 }
+    )
     track.saved = true
     showToast(res.data?.message || '已保存到音乐库', 'success')
+    player.triggerLibraryRefresh()
   } catch (err) {
     showToast(err?.response?.data?.message || '保存失败，请稍后重试', 'error')
   } finally {
@@ -448,35 +953,36 @@ const formatDuration = (seconds) => {
   return `${mins}:${secs.toString().padStart(2, '0')}`
 }
 
-const formatDate = (dateStr) => {
-  if (!dateStr) return ''
-  return dateStr.split('T')[0]
+const formatPlayCount = (n) => {
+  if (!n) return ''
+  if (n >= 100000000) return `${(n / 100000000).toFixed(1)}亿`
+  if (n >= 10000) return `${Math.round(n / 10000)}万`
+  return String(n)
 }
 
 const clearSearch = () => {
   searchKeyword.value = ''
-  localTracks.value.length = 0
-  biliTracks.value.length = 0
-  localCount.value = 0
-  biliCount.value = 0
-  page.value = 1
-  allLoaded.value = false
+  resetSearchResults()
   searchInput.value?.focus()
 }
 
+onMounted(() => {
+  loadDiscoverHome()
+})
+
 onActivated(() => {
+  loadDiscoverHome()
   requestAnimationFrame(() => {
     if (scrollContainer.value) {
       scrollContainer.value.scrollTop = scrollPosition.value
     }
-    searchInput.value?.focus()
   })
 })
 
 onDeactivated(() => {
-  if (searchTimer.value) {
-    clearTimeout(searchTimer.value)
-    searchTimer.value = null
+  if (searchTimer) {
+    clearTimeout(searchTimer)
+    searchTimer = null
   }
   if (scrollContainer.value) {
     scrollPosition.value = scrollContainer.value.scrollTop
@@ -498,5 +1004,12 @@ onDeactivated(() => {
 .custom-scrollbar::-webkit-scrollbar-thumb {
   background-color: rgba(0, 0, 0, 0.1);
   border-radius: 20px;
+}
+.hide-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 </style>

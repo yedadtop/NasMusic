@@ -6,6 +6,7 @@ use crate::db::{
     build_search_text, get_music_path, get_or_create_album, get_or_create_artist, now_iso,
     set_track_artists,
 };
+use crate::online_config::load_online_config;
 use crate::state::AppState;
 use anyhow::{anyhow, Result};
 use axum::{
@@ -263,9 +264,258 @@ fn select_best_audio(streams: &[Value]) -> Option<Value> {
 #[derive(Deserialize)]
 pub struct BiliSearchQuery {
     pub keyword: Option<String>,
+    /// 传入 raw=1 或 raw=true 时临时跳过附加词/排除词/时长过滤
+    pub raw: Option<String>,
 }
 
-/// GET /api/scraper/bili/search/?keyword=...
+#[derive(Debug, Clone)]
+pub struct BiliVideoItem {
+    pub bvid: String,
+    pub title: String,
+    pub author: String,
+    pub track_cover: String,
+    pub duration: String,
+    pub duration_secs: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct BiliSearchOutcome {
+    pub results: Vec<BiliVideoItem>,
+    pub effective_keyword: String,
+    pub fallback_used: bool,
+    pub filtered_out: usize,
+    pub append_keyword: String,
+    pub exclude_keywords: Vec<String>,
+    pub max_duration_min: u32,
+}
+
+pub fn parse_bili_duration_secs(raw: &str) -> Option<u64> {
+    let parts: Vec<u64> = raw
+        .trim()
+        .split(':')
+        .map(|p| p.trim().parse::<u64>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    match parts.as_slice() {
+        [m, s] => Some(m * 60 + s),
+        [h, m, s] => Some(h * 3600 + m * 60 + s),
+        [s] => Some(*s),
+        _ => None,
+    }
+}
+
+async fn raw_bili_search(state: &AppState, keyword: &str) -> Result<Vec<BiliVideoItem>> {
+    let (img_key, sub_key) = get_wbi_keys(state).await?;
+    let qs = sign_wbi_params(
+        vec![
+            ("search_type".to_string(), "video".to_string()),
+            ("keyword".to_string(), keyword.to_string()),
+            ("page".to_string(), "1".to_string()),
+        ],
+        &img_key,
+        &sub_key,
+    );
+    let url = format!("https://api.bilibili.com/x/web-interface/wbi/search/type?{}", qs);
+
+    let r = state
+        .http
+        .get(&url)
+        .header("Referer", BILI_REFERER)
+        .timeout(Duration::from_secs(12))
+        .send()
+        .await?;
+    let data: Value = r.json().await?;
+
+    if data.get("code").and_then(|v| v.as_i64()).unwrap_or(-1) != 0 {
+        let msg = data
+            .get("message")
+            .and_then(|v| v.as_str())
+            .unwrap_or("风控拦截");
+        return Err(anyhow!("{}", msg));
+    }
+
+    let list = data
+        .pointer("/data/result")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let items = list
+        .into_iter()
+        .take(30)
+        .map(|item| {
+            let mut pic = item
+                .get("pic")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if pic.starts_with("//") {
+                pic = format!("https:{}", pic);
+            }
+            let duration = item
+                .get("duration")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let duration_secs = parse_bili_duration_secs(&duration);
+            BiliVideoItem {
+                bvid: item
+                    .get("bvid")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                title: strip_html_tags(item.get("title").and_then(|v| v.as_str()).unwrap_or("")),
+                author: item
+                    .get("author")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                track_cover: pic,
+                duration,
+                duration_secs,
+            }
+        })
+        .filter(|it| !it.bvid.is_empty())
+        .collect();
+
+    Ok(items)
+}
+
+fn filter_bili_items(
+    items: Vec<BiliVideoItem>,
+    exclude_keywords: &[String],
+    max_duration_min: u32,
+) -> (Vec<BiliVideoItem>, usize) {
+    let max_secs = if max_duration_min > 0 {
+        Some((max_duration_min as u64) * 60)
+    } else {
+        None
+    };
+    let lower_excludes: Vec<String> = exclude_keywords
+        .iter()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let mut kept = Vec::new();
+    let mut filtered = 0usize;
+    for item in items {
+        let title_low = item.title.to_lowercase();
+        let hit_exclude = lower_excludes.iter().any(|ex| title_low.contains(ex));
+        let over_duration = match (max_secs, item.duration_secs) {
+            (Some(limit), Some(d)) => d > limit,
+            _ => false,
+        };
+        if hit_exclude || over_duration {
+            filtered += 1;
+        } else {
+            kept.push(item);
+        }
+    }
+    kept.truncate(20);
+    (kept, filtered)
+}
+
+pub async fn search_bili_filtered(
+    state: &AppState,
+    raw_keyword: &str,
+    ignore_filter: bool,
+) -> Result<BiliSearchOutcome> {
+    let cfg = state
+        .db
+        .get()
+        .ok()
+        .map(|c| load_online_config(&c))
+        .unwrap_or_default();
+
+    let append_kw = if ignore_filter {
+        String::new()
+    } else {
+        cfg.bili_append_keyword.trim().to_string()
+    };
+    let exclude_kws = if ignore_filter {
+        Vec::new()
+    } else {
+        cfg.bili_exclude_keywords.clone()
+    };
+    let max_dur = if ignore_filter {
+        0
+    } else {
+        cfg.bili_max_duration_min
+    };
+
+    let already_has_append = !append_kw.is_empty()
+        && raw_keyword
+            .to_lowercase()
+            .contains(&append_kw.to_lowercase());
+    let first_kw = if !append_kw.is_empty() && !already_has_append {
+        format!("{} {}", raw_keyword, append_kw)
+    } else {
+        raw_keyword.to_string()
+    };
+
+    let raw_items = raw_bili_search(state, &first_kw).await?;
+    let (mut kept, mut filtered_out) = filter_bili_items(raw_items, &exclude_kws, max_dur);
+    let mut effective_keyword = first_kw.clone();
+    let mut fallback_used = false;
+
+    if kept.is_empty() && first_kw != raw_keyword && cfg.bili_append_fallback {
+        let retry_items = raw_bili_search(state, raw_keyword).await?;
+        let (retry_kept, retry_filtered) = filter_bili_items(retry_items, &exclude_kws, max_dur);
+        kept = retry_kept;
+        filtered_out = retry_filtered;
+        effective_keyword = raw_keyword.to_string();
+        fallback_used = true;
+    }
+
+    Ok(BiliSearchOutcome {
+        results: kept,
+        effective_keyword,
+        fallback_used,
+        filtered_out,
+        append_keyword: append_kw,
+        exclude_keywords: exclude_kws,
+        max_duration_min: max_dur,
+    })
+}
+
+pub async fn resolve_bvid_audio(state: &AppState, bvid: &str) -> Result<(String, String, i64)> {
+    let info = fetch_video_info(state, bvid).await?;
+    let cid = info
+        .get("cid")
+        .and_then(|v| v.as_i64())
+        .or_else(|| info.pointer("/pages/0/cid").and_then(|v| v.as_i64()))
+        .unwrap_or(0);
+    if cid == 0 {
+        return Err(anyhow!("未找到可用的音频流"));
+    }
+    let playdata = fetch_dash_audio(state, bvid, cid).await?;
+    let streams = playdata
+        .pointer("/dash/audio")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let best = select_best_audio(&streams).ok_or_else(|| anyhow!("未找到可用的音频流"))?;
+    let audio_url = best
+        .get("baseUrl")
+        .or_else(|| best.get("base_url"))
+        .or_else(|| best.get("src"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if audio_url.is_empty() {
+        return Err(anyhow!("未找到可用的音频流"));
+    }
+    let audio_codec = best
+        .get("id")
+        .or_else(|| best.get("codecid"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let bandwidth = best.get("bandwidth").and_then(|v| v.as_i64()).unwrap_or(0);
+    let bitrate = if bandwidth > 0 { (bandwidth + 500) / 1000 } else { 0 };
+    Ok((audio_url, quality_desc(audio_codec).to_string(), bitrate))
+}
+
+/// GET /api/scraper/bili/search/?keyword=...&raw=0|1
 pub async fn bili_search(
     State(state): State<AppState>,
     Query(q): Query<BiliSearchQuery>,
@@ -278,9 +528,13 @@ pub async fn bili_search(
         )
             .into_response();
     }
+    let ignore_filter = matches!(
+        q.raw.as_deref().map(|s| s.to_lowercase()).as_deref(),
+        Some("1" | "true")
+    );
 
-    let (img_key, sub_key) = match get_wbi_keys(&state).await {
-        Ok(k) => k,
+    let outcome = match search_bili_filtered(&state, &keyword, ignore_filter).await {
+        Ok(o) => o,
         Err(e) => {
             return (
                 StatusCode::BAD_GATEWAY,
@@ -290,69 +544,16 @@ pub async fn bili_search(
         }
     };
 
-    let qs = sign_wbi_params(
-        vec![
-            ("search_type".to_string(), "video".to_string()),
-            ("keyword".to_string(), keyword.clone()),
-            ("page".to_string(), "1".to_string()),
-        ],
-        &img_key,
-        &sub_key,
-    );
-    let url = format!("https://api.bilibili.com/x/web-interface/wbi/search/type?{}", qs);
-
-    let resp = state
-        .http
-        .get(&url)
-        .header("Referer", BILI_REFERER)
-        .timeout(Duration::from_secs(12))
-        .send()
-        .await;
-
-    let Ok(r) = resp else {
-        return (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "message": "B站搜索失败: 网络请求异常" })),
-        )
-            .into_response();
-    };
-    let Ok(data) = r.json::<Value>().await else {
-        return (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "message": "B站搜索失败: 响应解析异常" })),
-        )
-            .into_response();
-    };
-
-    if data.get("code").and_then(|v| v.as_i64()).unwrap_or(-1) != 0 {
-        let msg = data.get("message").and_then(|v| v.as_str()).unwrap_or("风控拦截");
-        return (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "message": format!("B站搜索失败: {}", msg) })),
-        )
-            .into_response();
-    }
-
-    let list = data
-        .pointer("/data/result")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-
-    let results: Vec<Value> = list
+    let results: Vec<Value> = outcome
+        .results
         .into_iter()
-        .take(20)
         .map(|item| {
-            let mut pic = item.get("pic").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            if pic.starts_with("//") {
-                pic = format!("https:{}", pic);
-            }
             json!({
-                "bvid": item.get("bvid").and_then(|v| v.as_str()).unwrap_or(""),
-                "title": strip_html_tags(item.get("title").and_then(|v| v.as_str()).unwrap_or("")),
-                "author": item.get("author").and_then(|v| v.as_str()).unwrap_or(""),
-                "track_cover": pic,
-                "duration": item.get("duration").and_then(|v| v.as_str()).unwrap_or(""),
+                "bvid": item.bvid,
+                "title": item.title,
+                "author": item.author,
+                "track_cover": item.track_cover,
+                "duration": item.duration,
             })
         })
         .collect();
@@ -360,6 +561,13 @@ pub async fn bili_search(
     Json(json!({
         "success": true,
         "keyword": keyword,
+        "effective_keyword": outcome.effective_keyword,
+        "fallback_used": outcome.fallback_used,
+        "filtered_out": outcome.filtered_out,
+        "filter_applied": !ignore_filter && (!outcome.append_keyword.is_empty() || !outcome.exclude_keywords.is_empty() || outcome.max_duration_min > 0),
+        "append_keyword": outcome.append_keyword,
+        "exclude_keywords": outcome.exclude_keywords,
+        "max_duration_min": outcome.max_duration_min,
         "count": results.len(),
         "results": results
     }))

@@ -33,6 +33,10 @@ uuid = { version = "1", features = ["v4"] }
 walkdir = "2"
 base64 = "0.22"
 md-5 = "0.10"
+aes = "0.8"
+ecb = "0.1"
+hex = "0.4"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 percent-encoding = "2"
 rand = "0.8"
 subtle = "2"

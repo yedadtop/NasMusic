@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod bilibili;
+pub mod discover;
 pub mod library;
 pub mod playback;
 pub mod scanner;
@@ -89,6 +90,35 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/scraper/bili/playurl", get(bilibili::bili_playurl))
         .route("/api/scraper/bili/proxy", get(bilibili::bili_proxy_stream))
         .route("/api/scraper/bili/download", post(bilibili::bili_download))
+        // 5b. Discover (NetEase) & Multi-source Online Playback / Config
+        .route("/api/discover/home", get(discover::discover_home))
+        .route("/api/discover/playlist/{id}", get(discover::discover_playlist))
+        .route("/api/discover/album/{id}", get(discover::discover_album))
+        .route("/api/discover/search", get(discover::discover_search))
+        .route("/api/discover/lyrics/{id}", get(discover::discover_lyrics))
+        .route(
+            "/api/online/config",
+            get(discover::get_online_config).put(discover::put_online_config),
+        )
+        .route(
+            "/api/online/netease/account",
+            get(discover::get_netease_account),
+        )
+        .route(
+            "/api/online/netease/qr/create",
+            post(discover::post_netease_qr_create),
+        )
+        .route(
+            "/api/online/netease/qr/check",
+            post(discover::post_netease_qr_check),
+        )
+        .route(
+            "/api/online/netease/cookie",
+            post(discover::post_netease_cookie).delete(discover::delete_netease_cookie),
+        )
+        .route("/api/online/playurl", get(discover::online_playurl))
+        .route("/api/online/proxy", get(discover::online_proxy_stream))
+        .route("/api/online/download", post(discover::online_download))
         // 6. Audio Stream & Download (原生 Range，无需 Nginx)
         .route("/stream/{id}", get(stream::stream_audio))
         .route("/stream/{id}/download", get(stream::download_audio))

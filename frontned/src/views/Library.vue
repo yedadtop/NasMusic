@@ -44,10 +44,7 @@
       <div class="hidden sm:block landscape:block w-24 md:w-1/4 text-sm text-gray-500 truncate mx-2">{{ track.album_title || '未知专辑' }}</div>
       <div class="hidden md:block landscape:block w-1/6 text-sm text-gray-400 truncate tabular-nums">{{ formatDate(track.added_at) }}</div>
       <div class="hidden lg:flex landscape:flex w-20 justify-center">
-        <span
-          class="px-2 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wide"
-          :class="(track.format || '').toLowerCase() === 'flac' ? 'bg-blue-50 text-blue-600 border border-blue-200/70' : 'bg-gray-100 text-gray-500'"
-        >
+        <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wide bg-gray-100 text-gray-500">
           {{ track.format || '-' }}
         </span>
       </div>

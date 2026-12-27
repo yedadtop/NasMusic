@@ -18,7 +18,7 @@
       >
         <transition name="fade-slow">
           <!-- 状态A：详情数据加载中 -->
-          <div v-if="isDetailLoading && !player.currentTrack?.is_bilibili" class="w-full h-full flex items-center justify-center"></div>
+          <div v-if="isDetailLoading && !player.currentTrack?.is_bilibili && !player.currentTrack?.is_online" class="w-full h-full flex items-center justify-center"></div>
 
           <!-- 状态B：有时间轴 LRC 歌词 -> 平滑滚动高亮面板 -->
           <div 
@@ -82,8 +82,14 @@
               <h2 class="text-xl landscape:text-xl md:text-2xl font-bold truncate tracking-wide text-white drop-shadow-sm w-full">
                 {{ player.currentTrack?.title || '未知歌曲' }}
               </h2>
-              <div class="text-sm landscape:text-sm md:text-base text-white/70 truncate mt-1 landscape:mt-1 md:mt-1.5 font-medium w-full">
-                {{ player.currentTrack?.artist_name || '未知歌手' }}
+              <div class="text-sm landscape:text-sm md:text-base text-white/70 truncate mt-1 landscape:mt-1 md:mt-1.5 font-medium w-full flex items-center gap-2">
+                <span class="truncate">{{ player.currentTrack?.artist_name || '未知歌手' }}</span>
+                <span
+                  v-if="player.currentTrack?.is_online && player.currentOnlineSource"
+                  class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-white/15 text-white/90 shrink-0"
+                >
+                  {{ player.currentOnlineSource.source_name }}<template v-if="player.currentOnlineSource.quality"> · {{ player.currentOnlineSource.quality }}</template>
+                </span>
               </div>
             </div>
             
@@ -92,15 +98,24 @@
                 <button class="hover:text-white transition p-1" @click="showOptionsMenu = !showOptionsMenu"><Icon icon="mdi:dots-vertical" class="w-5 h-5" /></button>
                 <div 
                   v-if="showOptionsMenu"
-                  class="absolute right-0 bottom-full mb-2 md:top-full md:mt-2 md:bottom-auto bg-gray-800/90 backdrop-blur-sm rounded-lg shadow-xl py-2 min-w-[120px] z-50"
+                  class="absolute right-0 bottom-full mb-2 md:top-full md:mt-2 md:bottom-auto bg-gray-800/95 backdrop-blur-sm rounded-xl shadow-xl py-2 min-w-[168px] z-50 border border-white/10"
                 >
                   <button
-                    v-if="hasToken"
+                    v-if="hasToken && !player.currentTrack?.is_online && !player.currentTrack?.is_bilibili"
                     class="flex items-center w-full px-4 py-2 text-sm text-white/80 hover:text-white hover:bg-white/10 transition"
                     @click="showEditModal = true; showOptionsMenu = false"
                   >
                     <Icon icon="mdi:pencil" class="w-4 h-4 mr-2" />
                     修改
+                  </button>
+                  <button
+                    v-if="hasToken && player.currentTrack?.is_online && !player.currentTrack?.local_track_id"
+                    class="flex items-center w-full px-4 py-2 text-sm text-white/80 hover:text-white hover:bg-white/10 transition disabled:opacity-50"
+                    :disabled="savingOnline"
+                    @click="saveCurrentOnlineTrack"
+                  >
+                    <Icon :icon="savingOnline ? 'mdi:loading' : 'mdi:content-save-outline'" class="w-4 h-4 mr-2" :class="{ 'animate-spin': savingOnline }" />
+                    {{ savingOnline ? '正在保存...' : '保存到 NAS 曲库' }}
                   </button>
                   <button
                     class="flex items-center w-full px-4 py-2 text-sm text-white/80 hover:text-white hover:bg-white/10 transition"
@@ -109,6 +124,27 @@
                     <Icon icon="mdi:image-filter-frames" class="w-4 h-4 mr-2" />
                     切换封面
                   </button>
+                  <template v-if="player.currentTrack?.is_online">
+                    <div class="my-1.5 border-t border-white/10"></div>
+                    <div class="px-4 py-1 text-[11px] text-white/45 font-medium">切换音源</div>
+                    <button
+                      v-if="player.currentTrack?.local_track_id"
+                      class="flex items-center justify-between w-full px-4 py-1.5 text-xs text-white/80 hover:text-white hover:bg-white/10 transition"
+                      @click="requestSwitchSource('local')"
+                    >
+                      <span>本地无损</span>
+                      <Icon v-if="player.currentOnlineSource?.source === 'local'" icon="mdi:check" class="w-3.5 h-3.5 text-blue-400" />
+                    </button>
+                    <button
+                      v-for="src in switchableSources"
+                      :key="src.id"
+                      class="flex items-center justify-between w-full px-4 py-1.5 text-xs text-white/80 hover:text-white hover:bg-white/10 transition"
+                      @click="requestSwitchSource(src.id)"
+                    >
+                      <span>{{ src.name }}</span>
+                      <Icon v-if="player.currentOnlineSource?.source === src.id" icon="mdi:check" class="w-3.5 h-3.5 text-blue-400" />
+                    </button>
+                  </template>
                 </div>
                 <div v-if="showOptionsMenu" class="fixed inset-0 z-40" @click="showOptionsMenu = false"></div>
               </div>
@@ -120,7 +156,7 @@
             <span class="w-10 text-left tabular-nums">{{ formatTime(displayCurrentTime) }}</span>
             <div 
               ref="seekBarRef"
-              class="flex-1 py-2 -my-2 cursor-pointer relative group flex items-center select-none touch-none"
+              class="flex-1 py-3 -my-3 cursor-pointer relative group flex items-center select-none touch-none"
               @mousedown="startSeekDrag"
               @touchstart.prevent="startSeekDrag"
             >
@@ -173,12 +209,12 @@ import { Icon } from '@iconify/vue'
 import { usePlayerStore } from '../stores/player'
 import EditTrackModal from './EditTrackModal.vue'
 import AppleToast from './AppleToast.vue'
-import { getBiliImageUrl } from '../api'
+import request, { getBiliImageUrl, getNeteaseImageUrl } from '../api'
 import { getStreamUrl } from '../utils/streamUrl'
 import { useTokenExists } from '../composables/useTokenExists'
 import { DEFAULT_TRACK_COVER } from '../utils/placeholderCover'
 
-const emit = defineEmits(['close', 'trackUpdated'])
+const emit = defineEmits(['close', 'trackUpdated', 'switchSource'])
 const player = usePlayerStore()
 const hasToken = useTokenExists()
 const lyricsContainer = ref(null)
@@ -210,10 +246,67 @@ const resolvedCoverUrl = computed(() => {
   if (biliCoverBlobUrl.value) return biliCoverBlobUrl.value
   if (t._coverUrlLarge) return t._coverUrlLarge
   if (t.track_cover) {
-    return t.is_bilibili ? getBiliImageUrl(t.track_cover, 'large') : t.track_cover
+    if (t.is_bilibili) return getBiliImageUrl(t.track_cover, 'large')
+    if (t.is_online) return getNeteaseImageUrl(t.track_cover, 600)
+    return t.track_cover
   }
   return DEFAULT_TRACK_COVER
 })
+
+const savingOnline = ref(false)
+const DEFAULT_SWITCH_SOURCES = [
+  { id: 'netease', name: '网易云直链' },
+  { id: 'bodian', name: '波点音乐' },
+  { id: 'kuwo', name: '酷我音乐' },
+  { id: 'kugou', name: '酷狗音乐' },
+  { id: 'migu', name: '咪咕音乐' },
+  { id: 'pyncmd', name: 'GD聚合源' },
+  { id: 'bilibili', name: 'Bilibili' },
+]
+
+const switchableSources = computed(() => {
+  const list = player.currentOnlineSource?.available_sources
+  if (Array.isArray(list) && list.length > 0) {
+    return list.filter(s => s.enabled)
+  }
+  return DEFAULT_SWITCH_SOURCES
+})
+
+const requestSwitchSource = (sourceId) => {
+  showOptionsMenu.value = false
+  showToast('正在切换音源...', 'success')
+  emit('switchSource', sourceId)
+}
+
+const saveCurrentOnlineTrack = async () => {
+  const t = player.currentTrack
+  if (!t || !t.is_online || savingOnline.value) return
+  savingOnline.value = true
+  try {
+    const res = await request.post('/online/download/', {
+      netease_id: t.netease_id,
+      title: t.title,
+      artist_name: t.artist_name,
+      album_title: t.album_title,
+      track_cover: t.track_cover,
+      duration_ms: t.duration_ms || Math.round((t.duration || 0) * 1000),
+      prefer_source: player.currentOnlineSource?.source && player.currentOnlineSource.source !== 'local'
+        ? player.currentOnlineSource.source
+        : undefined
+    }, { timeout: 180000 })
+    if (res.data?.track_id) {
+      t.local_track_id = res.data.track_id
+      t.local_format = res.data.format || 'mp3'
+    }
+    showOptionsMenu.value = false
+    showToast(res.data?.message || '已保存到音乐库', 'success')
+    player.triggerLibraryRefresh()
+  } catch (err) {
+    showToast(err?.response?.data?.message || '保存失败，请稍后重试', 'error')
+  } finally {
+    savingOnline.value = false
+  }
+}
 
 const onCoverError = (e) => {
   if (e.target && e.target.src !== DEFAULT_TRACK_COVER) {
@@ -222,7 +315,7 @@ const onCoverError = (e) => {
 }
 
 const noLyricsText = computed(() => {
-  if (player.currentTrack?.is_bilibili) {
+  if (player.currentTrack?.is_bilibili || player.currentTrack?.is_online) {
     // currentTrackDetail === null 表示仍在请求中；非空但无歌词说明已查完且无匹配
     return player.currentTrackDetail === null ? '正在获取歌词...' : '暂无歌词'
   }
@@ -271,7 +364,7 @@ watch(() => player.currentTrack?.id, (newId, oldId) => {
     return
   }
   
-  if (player.currentTrack?.is_bilibili) {
+  if (player.currentTrack?.is_bilibili || player.currentTrack?.is_online) {
     isDetailLoading.value = false
     if (loadingTimeout) { clearTimeout(loadingTimeout); loadingTimeout = null }
     return
@@ -320,7 +413,15 @@ onBeforeUpdate(() => {
   lyricRefs.value = {}
 })
 
+const setSystemChromeColor = (color) => {
+  document.documentElement.style.backgroundColor = color
+  document.body.style.backgroundColor = color
+  const meta = document.querySelector('meta[name="theme-color"]')
+  if (meta) meta.setAttribute('content', color)
+}
+
 onMounted(async () => {
+  setSystemChromeColor('#101828')
   await nextTick()
   if (currentLyricIndex.value >= 0) {
     scrollToCenter(currentLyricIndex.value, 'auto')
@@ -331,6 +432,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  setSystemChromeColor('#ffffff')
   window.removeEventListener('keydown', handleKeydown)
   stopSeekListeners()
   cancelScrollAnimation()
@@ -553,25 +655,45 @@ const togglePlay = () => {
 // ---------- 进度条点击 + 鼠标/触控拖拽 ----------
 
 const calcPercentFromEvent = (e) => {
-  if (!seekBarRef.value) return 0
-  const clientX = e.touches ? e.touches[0].clientX : e.changedTouches ? e.changedTouches[0].clientX : e.clientX
+  if (!seekBarRef.value) return null
+  let clientX
+  if (e.touches && e.touches.length > 0) {
+    clientX = e.touches[0].clientX
+  } else if (e.changedTouches && e.changedTouches.length > 0) {
+    clientX = e.changedTouches[0].clientX
+  } else if (typeof e.clientX === 'number') {
+    clientX = e.clientX
+  } else {
+    return null
+  }
   const rect = seekBarRef.value.getBoundingClientRect()
+  if (!rect.width) return null
   return Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100))
 }
 
 const onSeekMove = (e) => {
   if (!isSeeking.value) return
-  dragPercent.value = calcPercentFromEvent(e)
+  const pct = calcPercentFromEvent(e)
+  if (pct !== null) {
+    dragPercent.value = pct
+  }
 }
 
 const onSeekEnd = (e) => {
   if (!isSeeking.value) return
   const pct = calcPercentFromEvent(e)
+  const finalPct = pct !== null ? pct : dragPercent.value
   isSeeking.value = false
   stopSeekListeners()
   if (player.duration) {
-    player.seek((pct / 100) * player.duration)
+    player.seek((finalPct / 100) * player.duration)
   }
+}
+
+const onSeekCancel = () => {
+  if (!isSeeking.value) return
+  isSeeking.value = false
+  stopSeekListeners()
 }
 
 const stopSeekListeners = () => {
@@ -579,31 +701,36 @@ const stopSeekListeners = () => {
   window.removeEventListener('mouseup', onSeekEnd)
   window.removeEventListener('touchmove', onSeekMove)
   window.removeEventListener('touchend', onSeekEnd)
-  window.removeEventListener('touchcancel', onSeekEnd)
+  window.removeEventListener('touchcancel', onSeekCancel)
 }
 
 const startSeekDrag = (e) => {
   if (!player.audioElement || !player.duration) return
+  const pct = calcPercentFromEvent(e)
+  if (pct === null) return
   isSeeking.value = true
-  dragPercent.value = calcPercentFromEvent(e)
+  dragPercent.value = pct
+  stopSeekListeners()
   window.addEventListener('mousemove', onSeekMove)
   window.addEventListener('mouseup', onSeekEnd)
   window.addEventListener('touchmove', onSeekMove, { passive: true })
   window.addEventListener('touchend', onSeekEnd)
-  window.addEventListener('touchcancel', onSeekEnd)
+  window.addEventListener('touchcancel', onSeekCancel)
 }
 
 const prevTrack = async () => {
   if (player.prevTrack() && player.audioElement) {
     try {
-      player.audioElement.src = await getStreamUrl(player.currentTrack)
+      const url = await getStreamUrl(player.currentTrack, { localFirst: player.onlineLocalFirst })
+      player.setOnlineSource(player.currentTrack?._resolvedSource || null)
+      player.audioElement.src = url
       if (player.isPlaying) {
         player.audioElement.play().catch(() => {})
       } else {
         player.audioElement.pause()
       }
     } catch (error) {
-      showToast('B站链接解析失败，请稍后重试')
+      showToast('在线音源解析失败，请稍后重试')
       setTimeout(() => nextTrack(), 1500)
     }
   }
@@ -612,14 +739,16 @@ const prevTrack = async () => {
 const nextTrack = async () => {
   if (await player.nextTrack() && player.audioElement) {
     try {
-      player.audioElement.src = await getStreamUrl(player.currentTrack)
+      const url = await getStreamUrl(player.currentTrack, { localFirst: player.onlineLocalFirst })
+      player.setOnlineSource(player.currentTrack?._resolvedSource || null)
+      player.audioElement.src = url
       if (player.isPlaying) {
         player.audioElement.play().catch(() => {})
       } else {
         player.audioElement.pause()
       }
     } catch (error) {
-      showToast('B站链接解析失败，请稍后重试')
+      showToast('在线音源解析失败，请稍后重试')
       setTimeout(() => nextTrack(), 1500)
     }
   }

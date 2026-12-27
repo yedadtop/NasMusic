@@ -68,4 +68,11 @@ export function getBiliImageUrl(url: string, size: 'small' | 'large' = 'small'):
   return url.includes('@') ? url.replace(/@.*\.webp$/, suffix) : `${url}${suffix}`
 }
 
+export function getNeteaseImageUrl(url: string, size = 300): string {
+  if (!url || typeof url !== 'string') return ''
+  if (!url.includes('music.126.net')) return url
+  const base = url.split('?')[0]
+  return `${base}?param=${size}y${size}`
+}
+
 export default request

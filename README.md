@@ -1,6 +1,6 @@
 # NasMusic
 
-**单二进制的本地音乐服务器**——Rust + Axum + 内嵌 Vue 3 SPA + SQLite，一个 9 MB 的静态可执行文件搞定前端托管、REST API、原生 Range 流媒体、标签读写与多设备同步播放。
+**单二进制的本地音乐服务器**——Rust + Axum + 内嵌 Vue 3 SPA + SQLite，一个约 9.5 MB 的静态可执行文件搞定前端托管、REST API、原生 Range 流媒体、标签读写、音乐发现与多源在线播放、以及多设备同步播放。
 
 不需要 Python 环境、不需要 uwsgi、不需要 Nginx。`./nasmusic` 跑起来就是完整服务。
 
@@ -46,6 +46,9 @@
 
 - **单文件运行**：Vue 3 构建产物经 `rust-embed` 编译进二进制，SPA 深链回落、`/assets/` 长缓存、`/media/` 封面、`/stream/` 流媒体全部内建
 - **原生 Range 流媒体**：`/stream/{id}` 支持 `Range` 断点续传与拖动定位，`/stream/{id}/download` 直接下载，不经过任何中间层
+- **音乐发现与聚合搜索**：搜索页内建推荐歌单、新碟上架、热门榜单（飙升/新歌/热歌）、推荐新歌与歌单/专辑详情页；输入关键词聚合检索本地曲库、在线精准曲库与 Bilibili 原生视频
+- **纯 Rust 多源在线播放与一键入库**：不依赖 Node.js，纯 Rust 实现网易云 EAPI（支持扫码登录与手动填 Cookie 解锁每日推荐）及多平台替源（波点 / 酷我 / 酷狗 / 咪咕 / GD 聚合 / Bilibili）按优先级自动降级；命中本地曲库自动优先直放无损；支持播放页手动切换音源、原版双语歌词，以及一键下载并写入标准标题/歌手/专辑/高清封面/LRC 歌词入库 NAS
+- **在线音源与 B 站自定义过滤**：设置页提供「在线音源」面板，支持开关与调整各播放源顺序，并可配置 B 站搜索附加关键词（无结果自动回落）、排除关键词（如单曲循环、合集）与最大视频时长上限
 - **派对模式（多设备同步）**：SSE 实时广播 + NTP 校时，多台设备同一时刻起播/暂停，播放中每 2.5 秒温和追平进度
 - **纯 Rust 标签读写**：基于 `lofty`，支持 MP3 (ID3)、FLAC、M4A/MP4、OGG/Opus 的文本标签、内嵌歌词与封面读写，改完标签直接写回音频文件
 - **扫描入库**：`walkdir` 遍历音乐目录，多歌手智能拆分，自动提取内嵌封面
@@ -174,10 +177,13 @@ NasMusic/
 │   │   ├── config.rs       # clap 参数 / 环境变量
 │   │   ├── db.rs           # SQLite 连接池（r2d2）与查询
 │   │   ├── auth.rs         # 写操作令牌校验
-│   │   ├── state.rs        # 全局状态、派对模式会话
+│   │   ├── state.rs        # 全局状态、缓存、派对模式会话
+│   │   ├── online_config.rs# 在线音源优先级、Cookie 与 B 站过滤配置
+│   │   ├── netease.rs      # 纯 Rust 网易云 EAPI（发现/搜索/歌词/扫码登录）
+│   │   ├── providers.rs    # 多平台播放源自动降级引擎
 │   │   ├── audio_tags.rs   # lofty 标签读写
 │   │   ├── web.rs          # rust-embed 内嵌 SPA + SPA 回落
-│   │   └── routes/         # library / stream / upload / scanner
+│   │   └── routes/         # library / stream / upload / scanner / discover
 │   │                       # scraper / bilibili / playback / auth
 │   ├── build-linux.ps1     # Windows 交叉编译
 │   ├── build.sh            # Linux 原生编译
@@ -211,7 +217,8 @@ TV 端是独立原生应用，构建与遥控器操作说明见 [`nasmusic-tv/RE
 - rusqlite（bundled SQLite）+ r2d2 连接池
 - lofty 0.22（音频标签）、image（封面处理）
 - rust-embed（编译期嵌入前端）、tower-http（CORS / gzip / trace）
-- reqwest + rustls（刮削与 B 站接口）
+- reqwest + rustls（刮削、网易云、多平台音源与 B 站接口）
+- aes + ecb + md-5 + qrcode（纯 Rust EAPI 加密与扫码登录 SVG 生成）
 
 **前端**
 

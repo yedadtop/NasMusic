@@ -1,5 +1,5 @@
 <template>
-  <div class="flex flex-col h-screen-safe w-screen bg-white text-gray-800 overflow-hidden font-sans overscroll-contain">
+  <div class="flex flex-col h-screen w-screen bg-white text-gray-800 overflow-hidden font-sans overscroll-contain">
     <div class="flex flex-1 overflow-hidden" v-show="!isFullScreen">
       <aside class="hidden landscape:flex md:flex flex-col w-16 bg-gray-100 rounded-2xl m-2 ml-1 shrink-0 items-center py-4 gap-1">
         <router-link to="/" class="sidebar-icon group" active-class="sidebar-icon-active" exact-active-class="sidebar-icon-active">
@@ -86,7 +86,7 @@
       </transition>
     </router-view>
 
-    <footer v-show="!isFullScreen" class="h-16 sm:h-20 bg-white/80 backdrop-blur-2xl saturate-[150%] border-t border-gray-200/40 flex items-center justify-between px-4 sm:px-6 pb-safe shrink-0 z-10 relative">
+    <footer v-show="!isFullScreen" class="h-16 sm:h-20 bg-white/80 backdrop-blur-2xl saturate-[150%] border-t border-gray-200/40 flex items-center justify-between px-4 sm:px-6 shrink-0 z-10 relative">
 
       <div class="flex items-center cursor-pointer group flex-1 md:flex-none md:w-1/3 min-w-0 pr-3 h-full" @click="showPlayerDetail = true">
         <div class="relative w-11 h-11 sm:w-14 sm:h-14 bg-gray-100 rounded-[10px] shadow-sm mr-3 sm:mr-4 shrink-0 overflow-hidden group-hover:shadow-md transition-shadow">
@@ -256,7 +256,12 @@
     </Transition>
 
     <Transition name="slide-up">
-      <PlayerDetail v-if="showPlayerDetail" @close="showPlayerDetail = false" @track-updated="handleTrackUpdated" />
+      <PlayerDetail
+        v-if="showPlayerDetail"
+        @close="showPlayerDetail = false"
+        @track-updated="handleTrackUpdated"
+        @switch-source="handleSwitchOnlineSource"
+      />
     </Transition>
 
     <VolumeTooltip :visible="showVolumeTooltip" />
@@ -289,6 +294,7 @@
       @timeupdate="handleTimeUpdate"
       @loadedmetadata="handleLoadedMetadata"
       @ended="handleEnded"
+      @error="handleAudioError"
     ></audio>
   </div>
 </template>
@@ -301,7 +307,7 @@ import PlayerDetail from './components/PlayerDetail.vue'
 import VolumeTooltip from './components/VolumeTooltip.vue'
 import { usePlayerStore } from './stores/player'
 import { Search } from '@element-plus/icons-vue'
-import { getBiliImageUrl } from './api'
+import request, { getBiliImageUrl } from './api'
 import { getStreamUrl } from './utils/streamUrl'
 import { useSyncPlayback } from './composables/useSyncPlayback'
 import { DEFAULT_TRACK_COVER } from './utils/placeholderCover'
@@ -445,6 +451,12 @@ onMounted(() => {
   player.setAudioElement(audioRef.value)
   // 音量随快照恢复后要同步到 <audio>（音量只在本组件内应用，store 不直接操作元素）
   if (audioRef.value) audioRef.value.volume = player.volume
+  // 拉取在线音源配置中的「本地曲库优先」偏好
+  request.get('/online/config/').then((res) => {
+    if (res.data?.config) {
+      player.setOnlineLocalFirst(res.data.config.local_first !== false)
+    }
+  }).catch(() => {})
   if (restoredSnapshot) restoreAudioFromSnapshot(restoredSnapshot)
 })
 
@@ -625,6 +637,77 @@ const handleSearch = () => {
   }, 300)
 }
 
+// 在线曲目解析失败时的自动降级记录（按单次播放重置）
+const failedOnlineSources = ref([])
+let onlineFallbackBusy = false
+
+const loadAndPlayTrack = async (track, { preferSource = '', exclude = [], seekTo = 0, shouldPlay = true } = {}) => {
+  if (!audioRef.value || !track) return false
+  const streamUrl = await getStreamUrl(track, {
+    preferSource,
+    exclude,
+    localFirst: player.onlineLocalFirst,
+  })
+  if (!streamUrl) throw new Error('无效的播放链接')
+  // 若异步解析期间已经切到别的歌，放弃本次结果
+  if (player.currentTrack !== track) return false
+  player.setOnlineSource(track._resolvedSource || null)
+  audioRef.value.src = streamUrl
+  if (seekTo > 0) {
+    const onMeta = () => {
+      audioRef.value?.removeEventListener('loadedmetadata', onMeta)
+      if (audioRef.value) {
+        try { audioRef.value.currentTime = seekTo } catch {}
+      }
+    }
+    audioRef.value.addEventListener('loadedmetadata', onMeta)
+  }
+  if (shouldPlay) {
+    await audioRef.value.play().catch(() => {})
+  }
+  return true
+}
+
+const handleSwitchOnlineSource = async (sourceId) => {
+  const track = player.currentTrack
+  if (!track || !track.is_online || !audioRef.value) return
+  const resumeTime = audioRef.value.currentTime || 0
+  const wasPlaying = player.isPlaying
+  failedOnlineSources.value = []
+  try {
+    await loadAndPlayTrack(track, {
+      preferSource: sourceId,
+      seekTo: resumeTime,
+      shouldPlay: wasPlaying,
+    })
+  } catch (error) {
+    console.error('切换音源失败:', error)
+  }
+}
+
+const handleAudioError = async () => {
+  const track = player.currentTrack
+  if (!track || !track.is_online || onlineFallbackBusy) return
+  const curSrc = player.currentOnlineSource?.source
+  if (!curSrc || failedOnlineSources.value.includes(curSrc)) return
+  if (failedOnlineSources.value.length >= 4) return
+
+  failedOnlineSources.value = [...failedOnlineSources.value, curSrc]
+  onlineFallbackBusy = true
+  try {
+    console.warn(`[在线音源] ${curSrc} 播放失败，自动尝试下一个源...`)
+    await loadAndPlayTrack(track, {
+      exclude: failedOnlineSources.value,
+      shouldPlay: player.isPlaying,
+    })
+  } catch (error) {
+    console.error('在线音源全部降级失败:', error)
+    player.isPlaying = false
+  } finally {
+    onlineFallbackBusy = false
+  }
+}
+
 const handlePlayTrack = async ({ track, index, tracks, source }) => {
   const wasSearching = showSearch.value && searchKeyword.value
 
@@ -633,14 +716,12 @@ const handlePlayTrack = async ({ track, index, tracks, source }) => {
     searchKeyword.value = ''
   }
 
+  failedOnlineSources.value = []
   player.playTrack(track, index, tracks)
 
   if (audioRef.value) {
     try {
-      const streamUrl = await getStreamUrl(track)
-      if (!streamUrl) throw new Error('无效的播放链接')
-      audioRef.value.src = streamUrl
-      audioRef.value.play()
+      await loadAndPlayTrack(track, { shouldPlay: true })
     } catch (error) {
       console.error('获取播放链接出错:', error)
       if (audioRef.value) audioRef.value.src = ''
@@ -704,8 +785,8 @@ const handleEnded = async () => {
     player.stop()
   } else if (audioRef.value) {
     try {
-      audioRef.value.src = await getStreamUrl(player.currentTrack)
-      audioRef.value.play()
+      failedOnlineSources.value = []
+      await loadAndPlayTrack(player.currentTrack, { shouldPlay: true })
       // 单曲循环：重播同一首，需把"从头播放"同步给其他设备
       if (player.playMode === 'single') sync.collectAndSubmit('transport')
     } catch (error) {
@@ -743,10 +824,8 @@ const prevTrack = async () => {
   const wasPlaying = player.isPlaying
   if (player.prevTrack() && audioRef.value) {
     try {
-      audioRef.value.src = await getStreamUrl(player.currentTrack)
-      if (wasPlaying) {
-        audioRef.value.play()
-      }
+      failedOnlineSources.value = []
+      await loadAndPlayTrack(player.currentTrack, { shouldPlay: wasPlaying })
     } catch (error) {
       console.error('获取播放链接出错:', error)
       player.isPlaying = false
@@ -759,10 +838,8 @@ const nextTrack = async () => {
   const hasNext = await player.nextTrack()
   if (hasNext && audioRef.value) {
     try {
-      audioRef.value.src = await getStreamUrl(player.currentTrack)
-      if (wasPlaying) {
-        audioRef.value.play()
-      }
+      failedOnlineSources.value = []
+      await loadAndPlayTrack(player.currentTrack, { shouldPlay: wasPlaying })
     } catch (error) {
       console.error('获取播放链接出错:', error)
       player.isPlaying = false

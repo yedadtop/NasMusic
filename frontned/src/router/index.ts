@@ -13,6 +13,11 @@ const routes = [
     component: () => import('../views/Search.vue')
   },
   {
+    path: '/discover/:type/:id',
+    name: 'DiscoverDetail',
+    component: () => import('../views/DiscoverDetail.vue')
+  },
+  {
     path: '/albums',
     name: 'Albums',
     component: () => import('../views/Albums.vue')

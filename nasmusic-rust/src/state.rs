@@ -1,8 +1,17 @@
 use crate::config::{Config, ProxyRule};
 use crate::db::DbPool;
 use crate::routes::playback::PlaybackHub;
+use serde_json::Value;
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 use tokio::sync::Mutex;
+
+#[derive(Clone)]
+pub struct CacheEntry {
+    pub value: Value,
+    pub expires_at: Instant,
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -10,9 +19,15 @@ pub struct AppState {
     pub db: DbPool,
     pub hub: Arc<PlaybackHub>,
     pub http: reqwest::Client,
+    /// 无共享 Cookie 池的 HTTP 客户端（用于网易云与第三方音源，避免不同账号/源互相污染 Cookie）
+    pub http_stateless: reqwest::Client,
     pub proxy_rules: Arc<Vec<ProxyRule>>,
     /// 防止 Bilibili WBI 密钥并发重复刷新
-    pub wbi_cache: Arc<Mutex<Option<(String, String, std::time::Instant)>>>,
+    pub wbi_cache: Arc<Mutex<Option<(String, String, Instant)>>>,
+    /// 发现页/歌单/专辑/歌词内存缓存
+    pub discover_cache: Arc<Mutex<HashMap<String, CacheEntry>>>,
+    /// 播放地址解析结果短时缓存
+    pub playurl_cache: Arc<Mutex<HashMap<String, CacheEntry>>>,
 }
 
 impl AppState {
@@ -27,13 +42,61 @@ impl AppState {
             .build()
             .expect("failed to build reqwest client");
 
+        let http_stateless = reqwest::Client::builder()
+            .no_proxy()
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+            .timeout(std::time::Duration::from_secs(20))
+            .build()
+            .expect("failed to build stateless reqwest client");
+
         Self {
             config: Arc::new(config),
             db,
             hub: Arc::new(PlaybackHub::new()),
             http,
+            http_stateless,
             proxy_rules: Arc::new(proxy_rules),
             wbi_cache: Arc::new(Mutex::new(None)),
+            discover_cache: Arc::new(Mutex::new(HashMap::new())),
+            playurl_cache: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    pub async fn get_cached(
+        cache: &Arc<Mutex<HashMap<String, CacheEntry>>>,
+        key: &str,
+    ) -> Option<Value> {
+        let map = cache.lock().await;
+        if let Some(entry) = map.get(key) {
+            if entry.expires_at > Instant::now() {
+                return Some(entry.value.clone());
+            }
+        }
+        None
+    }
+
+    pub async fn set_cached(
+        cache: &Arc<Mutex<HashMap<String, CacheEntry>>>,
+        key: String,
+        value: Value,
+        ttl_secs: u64,
+    ) {
+        let mut map = cache.lock().await;
+        if map.len() > 500 {
+            let now = Instant::now();
+            map.retain(|_, v| v.expires_at > now);
+        }
+        map.insert(
+            key,
+            CacheEntry {
+                value,
+                expires_at: Instant::now() + std::time::Duration::from_secs(ttl_secs),
+            },
+        );
+    }
+
+    pub async fn clear_discover_cache(&self) {
+        self.discover_cache.lock().await.clear();
+        self.playurl_cache.lock().await.clear();
     }
 }

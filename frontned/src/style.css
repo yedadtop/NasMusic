@@ -60,16 +60,6 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* 全面屏动态视口高度（自动兼容不支持 dvh 的老浏览器） */
-.h-screen-safe {
-  height: 100vh;
-  height: 100dvh;
-}
-
-.pb-safe {
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-}
-
 /*
  * ============================================================
  * 低版本内核兼容：filter / backdrop-filter / transform 重写
