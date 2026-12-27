@@ -82,14 +82,8 @@
               <h2 class="text-xl landscape:text-xl md:text-2xl font-bold truncate tracking-wide text-white drop-shadow-sm w-full">
                 {{ player.currentTrack?.title || '未知歌曲' }}
               </h2>
-              <div class="text-sm landscape:text-sm md:text-base text-white/70 truncate mt-1 landscape:mt-1 md:mt-1.5 font-medium w-full flex items-center gap-2">
-                <span class="truncate">{{ player.currentTrack?.artist_name || '未知歌手' }}</span>
-                <span
-                  v-if="player.currentTrack?.is_online && player.currentOnlineSource"
-                  class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-white/15 text-white/90 shrink-0"
-                >
-                  {{ player.currentOnlineSource.source_name }}<template v-if="player.currentOnlineSource.quality"> · {{ player.currentOnlineSource.quality }}</template>
-                </span>
+              <div class="text-sm landscape:text-sm md:text-base text-white/70 truncate mt-1 landscape:mt-1 md:mt-1.5 font-medium w-full">
+                {{ player.currentTrack?.artist_name || '未知歌手' }}
               </div>
             </div>
             
@@ -98,7 +92,7 @@
                 <button class="hover:text-white transition p-1" @click="showOptionsMenu = !showOptionsMenu"><Icon icon="mdi:dots-vertical" class="w-5 h-5" /></button>
                 <div 
                   v-if="showOptionsMenu"
-                  class="absolute right-0 bottom-full mb-2 md:top-full md:mt-2 md:bottom-auto bg-gray-800/95 backdrop-blur-sm rounded-xl shadow-xl py-2 min-w-[168px] z-50 border border-white/10"
+                  class="absolute right-0 bottom-full mb-2 md:top-full md:mt-2 md:bottom-auto bg-gray-800/95 backdrop-blur-sm rounded-xl shadow-xl py-2 min-w-[152px] z-50 border border-white/10"
                 >
                   <button
                     v-if="hasToken && !player.currentTrack?.is_online && !player.currentTrack?.is_bilibili"
@@ -118,33 +112,20 @@
                     {{ savingOnline ? '正在保存...' : '保存到 NAS 曲库' }}
                   </button>
                   <button
+                    v-if="player.currentTrack?.is_online"
+                    class="flex items-center w-full px-4 py-2 text-sm text-white/80 hover:text-white hover:bg-white/10 transition"
+                    @click="openSourceSwitchModal"
+                  >
+                    <Icon icon="mdi:tune-variant" class="w-4 h-4 mr-2" />
+                    切换音源
+                  </button>
+                  <button
                     class="flex items-center w-full px-4 py-2 text-sm text-white/80 hover:text-white hover:bg-white/10 transition"
                     @click="handleToggleCoverStyle"
                   >
                     <Icon icon="mdi:image-filter-frames" class="w-4 h-4 mr-2" />
                     切换封面
                   </button>
-                  <template v-if="player.currentTrack?.is_online">
-                    <div class="my-1.5 border-t border-white/10"></div>
-                    <div class="px-4 py-1 text-[11px] text-white/45 font-medium">切换音源</div>
-                    <button
-                      v-if="player.currentTrack?.local_track_id"
-                      class="flex items-center justify-between w-full px-4 py-1.5 text-xs text-white/80 hover:text-white hover:bg-white/10 transition"
-                      @click="requestSwitchSource('local')"
-                    >
-                      <span>本地无损</span>
-                      <Icon v-if="player.currentOnlineSource?.source === 'local'" icon="mdi:check" class="w-3.5 h-3.5 text-blue-400" />
-                    </button>
-                    <button
-                      v-for="src in switchableSources"
-                      :key="src.id"
-                      class="flex items-center justify-between w-full px-4 py-1.5 text-xs text-white/80 hover:text-white hover:bg-white/10 transition"
-                      @click="requestSwitchSource(src.id)"
-                    >
-                      <span>{{ src.name }}</span>
-                      <Icon v-if="player.currentOnlineSource?.source === src.id" icon="mdi:check" class="w-3.5 h-3.5 text-blue-400" />
-                    </button>
-                  </template>
                 </div>
                 <div v-if="showOptionsMenu" class="fixed inset-0 z-40" @click="showOptionsMenu = false"></div>
               </div>
@@ -199,6 +180,14 @@
     </div>
 
     <EditTrackModal v-model="showEditModal" :track="player.currentTrack" @success="handleTrackUpdated" />
+    <SourceSwitchModal
+      v-model="showSourceSwitchModal"
+      :sources="switchableSources"
+      :current-source="player.currentOnlineSource"
+      :has-local="!!player.currentTrack?.local_track_id"
+      :local-format="player.currentTrack?.local_format || ''"
+      @select="requestSwitchSource"
+    />
     <AppleToast v-model="toastVisible" :message="toastMessage" :type="toastType" />
   </div>
 </template>
@@ -208,6 +197,7 @@ import { computed, ref, watch, nextTick, onBeforeUpdate, onMounted, onUnmounted 
 import { Icon } from '@iconify/vue'
 import { usePlayerStore } from '../stores/player'
 import EditTrackModal from './EditTrackModal.vue'
+import SourceSwitchModal from './SourceSwitchModal.vue'
 import AppleToast from './AppleToast.vue'
 import request, { getBiliImageUrl, getNeteaseImageUrl } from '../api'
 import { getStreamUrl } from '../utils/streamUrl'
@@ -220,6 +210,7 @@ const hasToken = useTokenExists()
 const lyricsContainer = ref(null)
 const seekBarRef = ref(null)
 const showEditModal = ref(false)
+const showSourceSwitchModal = ref(false)
 const showOptionsMenu = ref(false)
 const lyricRefs = ref({})
 const toastVisible = ref(false)
@@ -272,8 +263,14 @@ const switchableSources = computed(() => {
   return DEFAULT_SWITCH_SOURCES
 })
 
+const openSourceSwitchModal = () => {
+  showOptionsMenu.value = false
+  showSourceSwitchModal.value = true
+}
+
 const requestSwitchSource = (sourceId) => {
   showOptionsMenu.value = false
+  showSourceSwitchModal.value = false
   showToast('正在切换音源...', 'success')
   emit('switchSource', sourceId)
 }

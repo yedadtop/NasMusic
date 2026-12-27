@@ -25,6 +25,36 @@ pub struct AudioMetadata {
     pub cover_bytes: Option<Vec<u8>>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct AudioTechInfo {
+    pub file_size: Option<u64>,
+    pub bitrate: Option<u32>,
+    pub sample_rate: Option<u32>,
+    pub bit_depth: Option<u8>,
+    pub channels: Option<u8>,
+}
+
+/// 读取音频文件的大小与音频流技术参数（码率、采样率、位深、声道数）
+pub fn read_audio_tech_info(file_path: &Path) -> AudioTechInfo {
+    let file_size = fs::metadata(file_path).ok().map(|m| m.len());
+    let mut info = AudioTechInfo {
+        file_size,
+        ..Default::default()
+    };
+    if let Ok(p) = Probe::open(file_path) {
+        if let Ok(probe) = p.guess_file_type() {
+            if let Ok(tagged) = probe.read() {
+                let props = tagged.properties();
+                info.bitrate = props.audio_bitrate().or_else(|| props.overall_bitrate());
+                info.sample_rate = props.sample_rate();
+                info.bit_depth = props.bit_depth();
+                info.channels = props.channels();
+            }
+        }
+    }
+    info
+}
+
 /// 拆分多歌手字符串（完全对齐原 Python scanner/utils.py 的 parse_artists）
 pub fn parse_artists(artist_string: &str) -> Vec<String> {
     if artist_string.trim().is_empty() {

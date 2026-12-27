@@ -32,6 +32,10 @@ pub struct Config {
     /// 可选：额外反向代理规则，格式 "/prefix=http://127.0.0.1:9000"（可多次指定或用逗号分隔）
     #[arg(long, env = "NASMUSIC_PROXY", value_delimiter = ',')]
     pub proxy: Vec<String>,
+
+    /// 禁止启动时自动打开浏览器（仅 Windows 默认自动打开）
+    #[arg(long, env = "NASMUSIC_NO_OPEN", default_value_t = false)]
+    pub no_open: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -41,6 +45,22 @@ pub struct ProxyRule {
 }
 
 impl Config {
+    /// 生成适合在浏览器中打开的本机访问地址（把 0.0.0.0 / [::] 转为 127.0.0.1）
+    pub fn browser_url(&self) -> String {
+        let addr = self.bind.trim();
+        if let Some(port) = addr
+            .strip_prefix("0.0.0.0:")
+            .or_else(|| addr.strip_prefix("[::]:"))
+            .or_else(|| addr.strip_prefix(":::"))
+        {
+            format!("http://127.0.0.1:{}", port)
+        } else if addr.starts_with("http://") || addr.starts_with("https://") {
+            addr.to_string()
+        } else {
+            format!("http://{}", addr)
+        }
+    }
+
     pub fn parsed_proxy_rules(&self) -> Vec<ProxyRule> {
         self.proxy
             .iter()

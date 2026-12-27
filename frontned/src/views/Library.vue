@@ -63,6 +63,12 @@
         >
           <button
             class="w-full text-left px-4 py-2 text-sm hover:bg-gray-100 transition"
+            @click.stop="openTrackDetail(track)"
+          >
+            详情
+          </button>
+          <button
+            class="w-full text-left px-4 py-2 text-sm hover:bg-gray-100 transition"
             @click.stop="downloadTrack(track)"
           >
             下载
@@ -100,6 +106,11 @@
       :track="currentTrack" 
       @success="handleEditSuccess"
     />
+
+    <TrackDetailModal
+      v-model="showDetailModal"
+      :track="detailTrack"
+    />
     
     <AppleConfirmModal 
       v-model="showConfirmModal"
@@ -123,6 +134,7 @@ import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue' // 
 import request, { STREAM_BASE_URL } from '../api'
 import { useTokenExists } from '../composables/useTokenExists'
 import EditTrackModal from '../components/EditTrackModal.vue'
+import TrackDetailModal from '../components/TrackDetailModal.vue'
 import AppleConfirmModal from '../components/AppleConfirmModal.vue'
 import AppleToast from '../components/AppleToast.vue'
 import { usePlayerStore } from '../stores/player'
@@ -149,7 +161,15 @@ const allLoaded = ref(false)
 const sentinel = ref(null)
 const showingMoreMenu = ref(null)
 const showEditModal = ref(false)
+const showDetailModal = ref(false)
+const detailTrack = ref(null)
 const currentTrack = ref(null)
+
+const openTrackDetail = (track) => {
+  detailTrack.value = track
+  showDetailModal.value = true
+  showingMoreMenu.value = null
+}
 const showConfirmModal = ref(false)
 const toastVisible = ref(false)
 const toastMessage = ref('')

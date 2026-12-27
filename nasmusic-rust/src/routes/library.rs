@@ -1,5 +1,6 @@
 use crate::audio_tags::{
-    encode_cover_jpeg, parse_artists, read_embedded_cover, write_audio_cover, write_audio_tags,
+    encode_cover_jpeg, parse_artists, read_audio_tech_info, read_embedded_cover, write_audio_cover,
+    write_audio_tags,
 };
 use crate::db::{
     build_search_text, cleanup_orphans, get_music_path, get_or_create_album, get_or_create_artist,
@@ -67,6 +68,12 @@ pub struct TrackDetailItem {
     #[serde(flatten)]
     pub base: TrackListItem,
     pub lyrics: Option<String>,
+    pub file_path: Option<String>,
+    pub file_size: Option<u64>,
+    pub bitrate: Option<u32>,
+    pub sample_rate: Option<u32>,
+    pub bit_depth: Option<u8>,
+    pub channels: Option<u8>,
 }
 
 fn load_track_artists(conn: &Connection, track_id: i64) -> Vec<String> {
@@ -313,16 +320,30 @@ pub async fn get_track(
     let Some(base) = query_track_item(&conn, track_id, &base_url) else {
         return (StatusCode::NOT_FOUND, Json(json!({"detail": "Not found."}))).into_response();
     };
-    let lyrics: Option<String> = conn
+    let (lyrics, file_path): (Option<String>, Option<String>) = conn
         .query_row(
-            "SELECT lyrics FROM library_track WHERE id = ?1",
+            "SELECT lyrics, file_path FROM library_track WHERE id = ?1",
             params![track_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .ok()
-        .flatten();
+        .unwrap_or((None, None));
 
-    Json(TrackDetailItem { base, lyrics }).into_response()
+    let tech = file_path
+        .as_deref()
+        .map(|p| read_audio_tech_info(std::path::Path::new(p)))
+        .unwrap_or_default();
+
+    Json(TrackDetailItem {
+        base,
+        lyrics,
+        file_path,
+        file_size: tech.file_size,
+        bitrate: tech.bitrate,
+        sample_rate: tech.sample_rate,
+        bit_depth: tech.bit_depth,
+        channels: tech.channels,
+    })
+    .into_response()
 }
 
 /// PUT / PATCH /api/tracks/{id}/ — 支持 JSON 或 multipart/form-data（含封面上传）

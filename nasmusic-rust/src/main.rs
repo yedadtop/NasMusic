@@ -18,6 +18,7 @@ use tracing_subscriber::EnvFilter;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
+        .with_ansi(!cfg!(windows))
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
@@ -30,11 +31,14 @@ async fn main() -> anyhow::Result<()> {
 
     let db_pool = db::init_db(&cfg.db_path)?;
     let bind_addr = cfg.bind.clone();
+    let browser_url = cfg.browser_url();
+    #[cfg(windows)]
+    let auto_open = !cfg.no_open;
     let proxy_rules = cfg.parsed_proxy_rules();
 
     tracing::info!("==================================================");
     tracing::info!("  NasMusic (Rust Single-Binary Server)");
-    tracing::info!("  Listen : http://{}", bind_addr);
+    tracing::info!("  URL    : {} (bind: {})", browser_url, bind_addr);
     tracing::info!("  SQLite : {}", cfg.db_path.display());
     tracing::info!("  Media  : {}", cfg.media_dir.display());
     match &cfg.web_dir {
@@ -63,6 +67,18 @@ async fn main() -> anyhow::Result<()> {
     );
 
     let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
+
+    #[cfg(windows)]
+    if auto_open {
+        let open_url = browser_url.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            let _ = std::process::Command::new("cmd")
+                .args(["/C", "start", "", &open_url])
+                .spawn();
+        });
+    }
+
     axum::serve(listener, axum::ServiceExt::<axum::extract::Request>::into_make_service(service))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
