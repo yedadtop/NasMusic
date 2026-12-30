@@ -1,6 +1,7 @@
 # NasMusic (Rust 单二进制版)
 
 > 本文件是 `nasmusic-rust/` 子目录的快速参考。项目总览、部署与迁移请见仓库根目录 [`../README.md`](../README.md)。
+> **安全提示**：本项目仅对写操作启用令牌鉴权，绝大多数读接口（曲库、播放列表、音频流/下载等）均无需鉴权，**请在个人内网/家庭局域网环境下使用，切勿直接暴露至公网**。
 
 基于 **Rust + Axum + SQLite (bundled) + lofty + 内嵌 Vue 3 SPA** 重构的单文件音乐服务器，彻底告别 Python 虚拟环境、Gunicorn 进程调优和 Nginx 反向代理配置。
 
