@@ -11,6 +11,7 @@ use crate::online_config::{
     load_netease_cookie, load_online_config, save_netease_cookie, save_online_config, OnlineConfig,
 };
 use crate::providers::{resolve_audio_chain, ResolvedAudio, TrackQuery};
+use crate::routes::scraper::fetch_lyrics_for_track;
 use crate::state::AppState;
 use axum::{
     body::Body,
@@ -20,6 +21,7 @@ use axum::{
     Json,
 };
 use futures::StreamExt;
+use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -832,4 +834,254 @@ pub async fn online_download(
         "format": ext,
     }))
     .into_response()
+}
+
+#[derive(Deserialize)]
+pub struct OnlineExportQuery {
+    pub netease_id: Option<i64>,
+    pub local_track_id: Option<i64>,
+    pub title: String,
+    pub artist_name: Option<String>,
+    pub album_title: Option<String>,
+    pub track_cover: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub prefer_source: Option<String>,
+}
+
+fn export_audio_mime(ext: &str) -> &'static str {
+    match ext {
+        "flac" => "audio/flac",
+        "m4a" => "audio/mp4",
+        "ogg" => "audio/ogg",
+        "wav" => "audio/wav",
+        _ => "audio/mpeg",
+    }
+}
+
+/// GET /api/online/export — 直接下载在线歌曲到浏览器（不入 NAS 曲库，自动内嵌封面与歌词）
+pub async fn online_export(
+    State(state): State<AppState>,
+    Query(q): Query<OnlineExportQuery>,
+) -> Response {
+    let title = q.title.trim().to_string();
+    if title.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "message": "title 不能为空" })),
+        )
+            .into_response();
+    }
+    let artist_name = q.artist_name.unwrap_or_default().trim().to_string();
+    let album_title = q.album_title.unwrap_or_default().trim().to_string();
+    let cover_url = q.track_cover.unwrap_or_default().trim().to_string();
+
+    // 若本地曲库已有该歌曲，直接返回本地无损文件（已带标签/封面/歌词，零等待）
+    if let Some(lid) = q.local_track_id {
+        let local_path: Option<String> = state.db.get().ok().and_then(|conn| {
+            conn.query_row(
+                "SELECT file_path FROM library_track WHERE id = ?1",
+                params![lid],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+        });
+        if let Some(fp) = local_path {
+            let p = PathBuf::from(&fp);
+            if let Ok(bytes) = tokio::fs::read(&p).await {
+                let ext = p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|s| s.to_lowercase())
+                    .unwrap_or_else(|| "mp3".to_string());
+                let fname = if artist_name.is_empty() {
+                    format!("{}.{}", sanitize_filename(&title), ext)
+                } else {
+                    format!("{} - {}.{}", sanitize_filename(&title), sanitize_filename(&artist_name), ext)
+                };
+                let encoded = utf8_percent_encode(&fname, NON_ALPHANUMERIC).to_string();
+                let mut resp = Response::new(Body::from(bytes));
+                *resp.status_mut() = StatusCode::OK;
+                let h = resp.headers_mut();
+                h.insert(header::CONTENT_TYPE, HeaderValue::from_static(export_audio_mime(&ext)));
+                if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename*=UTF-8''{}", encoded)) {
+                    h.insert(header::CONTENT_DISPOSITION, v);
+                }
+                return resp;
+            }
+        }
+    }
+
+    let cfg = {
+        let Ok(conn) = state.db.get() else {
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "message": "DB error" }))).into_response();
+        };
+        load_online_config(&conn)
+    };
+
+    let tq = TrackQuery {
+        netease_id: q.netease_id,
+        title: title.clone(),
+        artist: artist_name.clone(),
+        duration_ms: q.duration_ms.unwrap_or(0),
+    };
+
+    let (resolved_opt, _) = resolve_audio_chain(&state, &cfg, &tq, q.prefer_source.as_deref(), &[]).await;
+    let Some(resolved) = resolved_opt else {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "message": "无法解析可用的在线音频源" })),
+        )
+            .into_response();
+    };
+
+    let ext = match resolved.ext.as_str() {
+        "flac" | "mp3" | "m4a" | "ogg" => resolved.ext.as_str(),
+        _ => "mp3",
+    };
+
+    let tmp_path = std::env::temp_dir().join(format!(
+        "nasmusic_export_{}.{}",
+        uuid::Uuid::new_v4().simple(),
+        ext
+    ));
+
+    let mut req = state.http_stateless.get(&resolved.url);
+    if !resolved.referer.is_empty() {
+        req = req.header(header::REFERER, &resolved.referer);
+    }
+    if !resolved.user_agent.is_empty() {
+        req = req.header(header::USER_AGENT, &resolved.user_agent);
+    }
+
+    let resp = match req.timeout(Duration::from_secs(120)).send().await {
+        Ok(r) if r.status().is_success() => r,
+        Ok(r) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "message": format!("拉取音频失败: HTTP {}", r.status()) })),
+            )
+                .into_response();
+        }
+        Err(e) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "message": format!("拉取音频异常: {}", e) })),
+            )
+                .into_response();
+        }
+    };
+
+    let write_res: anyhow::Result<u64> = async {
+        let mut f = tokio::fs::File::create(&tmp_path).await?;
+        let mut stream = resp.bytes_stream();
+        let mut total: u64 = 0;
+        while let Some(chunk) = stream.next().await {
+            let b = chunk?;
+            total += b.len() as u64;
+            f.write_all(&b).await?;
+        }
+        f.flush().await?;
+        Ok(total)
+    }
+    .await;
+
+    match write_res {
+        Ok(sz) if sz >= 4096 => {}
+        _ => {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "message": "音频文件下载不完整或无效" })),
+            )
+                .into_response();
+        }
+    }
+
+    // 并发获取高清封面与歌词（网易云优先，缺失时走 QQ 音乐 / LRCLIB 兜底）
+    let (cover_bytes_opt, lyrics_str) = tokio::join!(
+        async {
+            if cover_url.is_empty() {
+                return None;
+            }
+            state
+                .http_stateless
+                .get(&cover_url)
+                .timeout(Duration::from_secs(12))
+                .send()
+                .await
+                .ok()?
+                .bytes()
+                .await
+                .ok()
+                .map(|b| b.to_vec())
+        },
+        async {
+            if let Some(nid) = q.netease_id {
+                let lyr = netease::fetch_lyrics(&state, nid).await.unwrap_or_default();
+                if !lyr.trim().is_empty() {
+                    return lyr;
+                }
+            }
+            fetch_lyrics_for_track(&state.http, &title, &artist_name).await
+        }
+    );
+
+    let ffmpeg_bin = state.config.ffmpeg_bin.clone();
+    let tmp_c = tmp_path.clone();
+    let ext_owned = ext.to_string();
+    let title_c = title.clone();
+    let artist_c = if artist_name.is_empty() { "未知歌手".to_string() } else { artist_name.clone() };
+    let album_c = if album_title.is_empty() { "单曲".to_string() } else { album_title.clone() };
+
+    let final_bytes = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
+        if ext_owned == "m4a" {
+            let _ = remux_audio_file(&tmp_c, &ffmpeg_bin);
+        }
+        let _ = write_audio_tags(
+            &tmp_c,
+            Some(&title_c),
+            Some(&artist_c),
+            Some(&album_c),
+            Some(&artist_c),
+            if lyrics_str.trim().is_empty() { None } else { Some(&lyrics_str) },
+        );
+        if let Some(raw_img) = cover_bytes_opt {
+            if let Ok(jpeg) = encode_cover_jpeg(&raw_img, Some(600), true) {
+                let _ = write_audio_cover(&tmp_c, &jpeg);
+            }
+        }
+        let data = fs::read(&tmp_c)?;
+        let _ = fs::remove_file(&tmp_c);
+        Ok(data)
+    })
+    .await;
+
+    let bytes = match final_bytes {
+        Ok(Ok(b)) => b,
+        _ => {
+            let _ = fs::remove_file(&tmp_path);
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "message": "封装音频标签失败" })),
+            )
+                .into_response();
+        }
+    };
+
+    let filename = if artist_name.is_empty() {
+        format!("{}.{}", sanitize_filename(&title), ext)
+    } else {
+        format!("{} - {}.{}", sanitize_filename(&title), sanitize_filename(&artist_name), ext)
+    };
+    let encoded = utf8_percent_encode(&filename, NON_ALPHANUMERIC).to_string();
+    let mut out = Response::new(Body::from(bytes));
+    *out.status_mut() = StatusCode::OK;
+    let h = out.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(export_audio_mime(ext)));
+    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename*=UTF-8''{}", encoded)) {
+        h.insert(header::CONTENT_DISPOSITION, v);
+    }
+    out
 }

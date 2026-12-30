@@ -107,15 +107,12 @@
                     </div>
                   </div>
                   <button
-                    v-if="hasToken && !track.local_track_id"
-                    @click.stop="saveOnlineTrack(track)"
-                    :disabled="track.saving || track.saved"
-                    class="p-1.5 rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer shrink-0"
-                    :title="track.saved ? '已保存' : '保存到 NAS'"
+                    type="button"
+                    @click.stop="openTrackMenu(track, 'online')"
+                    class="w-8 h-8 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] hover:bg-black/[0.06] active:scale-90 transition cursor-pointer shrink-0"
+                    title="更多操作"
                   >
-                    <Icon v-if="track.saving" icon="mdi:loading" class="w-4 h-4 animate-spin" />
-                    <Icon v-else-if="track.saved" icon="mdi:check-circle" class="w-4 h-4 text-green-500" />
-                    <Icon v-else icon="mdi:content-save-outline" class="w-4 h-4" />
+                    <span class="more-dots"><i></i><i></i><i></i></span>
                   </button>
                 </div>
               </div>
@@ -270,17 +267,14 @@
                     </div>
                   </div>
                   <div class="flex items-center gap-1.5 shrink-0">
-                    <span class="text-xs text-gray-400 tabular-nums">{{ formatDuration(track.duration) }}</span>
+                    <span class="text-xs text-[#86868b] tabular-nums">{{ formatDuration(track.duration) }}</span>
                     <button
-                      v-if="hasToken && !track.local_track_id"
-                      @click.stop="saveOnlineTrack(track)"
-                      :disabled="track.saving || track.saved"
-                      class="p-1.5 rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer"
-                      :title="track.saved ? '已保存' : '保存到 NAS'"
+                      type="button"
+                      @click.stop="openTrackMenu(track, 'online')"
+                      class="w-8 h-8 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] hover:bg-black/[0.06] active:scale-90 transition cursor-pointer shrink-0"
+                      title="更多操作"
                     >
-                      <Icon v-if="track.saving" icon="mdi:loading" class="w-4 h-4 animate-spin" />
-                      <Icon v-else-if="track.saved" icon="mdi:check-circle" class="w-4 h-4 text-green-500" />
-                      <Icon v-else icon="mdi:content-save-outline" class="w-4 h-4" />
+                      <span class="more-dots"><i></i><i></i><i></i></span>
                     </button>
                   </div>
                 </div>
@@ -335,17 +329,14 @@
                     </div>
                   </div>
                   <div class="flex items-center gap-1.5 shrink-0">
-                    <span class="text-xs text-gray-400 tabular-nums">{{ formatDuration(track.duration) }}</span>
+                    <span class="text-xs text-[#86868b] tabular-nums">{{ formatDuration(track.duration) }}</span>
                     <button
-                      v-if="hasToken && !track.local_track_id"
-                      @click.stop="saveOnlineTrack(track)"
-                      :disabled="track.saving || track.saved"
-                      class="p-1.5 rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer"
-                      :title="track.saved ? '已保存' : '保存到 NAS'"
+                      type="button"
+                      @click.stop="openTrackMenu(track, 'online')"
+                      class="w-8 h-8 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] hover:bg-black/[0.06] active:scale-90 transition cursor-pointer shrink-0"
+                      title="更多操作"
                     >
-                      <Icon v-if="track.saving" icon="mdi:loading" class="w-4 h-4 animate-spin" />
-                      <Icon v-else-if="track.saved" icon="mdi:check-circle" class="w-4 h-4 text-green-500" />
-                      <Icon v-else icon="mdi:content-save-outline" class="w-4 h-4" />
+                      <span class="more-dots"><i></i><i></i><i></i></span>
                     </button>
                   </div>
                 </div>
@@ -389,8 +380,23 @@
                   </div>
                 </div>
                 <div class="hidden sm:block w-24 md:w-1/4 text-xs sm:text-sm text-[#86868b] truncate mx-2">{{ track.album_title || '未知专辑' }}</div>
-                <div class="hidden lg:block w-16 text-xs text-[#86868b] uppercase text-center">{{ track.format || '-' }}</div>
-                <div class="w-14 sm:w-20 text-xs sm:text-sm text-[#86868b] text-right pr-2 tabular-nums">{{ formatDuration(track.duration) }}</div>
+                <div class="hidden lg:flex w-16 justify-center">
+                  <span
+                    class="uppercase tracking-wider tabular-nums"
+                    :class="isLossless(track.format)
+                      ? 'px-1.5 py-[1px] rounded-[4px] text-[10px] font-medium text-[#6e6e73] border border-black/[0.14]'
+                      : 'text-[10px] font-medium text-[#a1a1a6]'"
+                  >{{ track.format || '-' }}</span>
+                </div>
+                <div class="w-14 sm:w-16 text-xs sm:text-sm text-[#86868b] text-right pr-2 tabular-nums">{{ formatDuration(track.duration) }}</div>
+                <button
+                  type="button"
+                  @click.stop="openTrackMenu(track, 'local')"
+                  class="w-8 h-8 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] hover:bg-black/[0.06] active:scale-90 transition cursor-pointer shrink-0"
+                  title="更多操作"
+                >
+                  <span class="more-dots"><i></i><i></i><i></i></span>
+                </button>
               </div>
             </div>
           </div>
@@ -496,26 +502,19 @@
                       <div class="text-xs text-[#86868b] truncate">{{ track.artist_name }}</div>
                     </div>
                   </div>
-                  <div class="hidden sm:block w-28 md:w-1/4 text-xs sm:text-sm text-gray-500 truncate mx-2">
+                  <div class="hidden sm:block w-28 md:w-1/4 text-xs sm:text-sm text-[#86868b] truncate mx-2">
                     {{ track.album_title || '-' }}
                   </div>
-                  <div class="flex items-center gap-2 shrink-0">
-                    <span class="text-xs text-gray-400 tabular-nums w-10 text-right">{{ formatDuration(track.duration) }}</span>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <span class="text-xs text-[#86868b] tabular-nums w-10 text-right">{{ formatDuration(track.duration) }}</span>
                     <button
-                      v-if="hasToken && !track.local_track_id"
-                      @click.stop="saveOnlineTrack(track)"
-                      :disabled="track.saving || track.saved"
-                      class="p-2 rounded-full transition cursor-pointer"
-                      :class="track.saved ? 'text-green-500 cursor-default' : 'text-gray-400 hover:text-gray-700 hover:bg-gray-100'"
-                      :title="track.saved ? '已保存到音乐库' : '保存到 NAS 曲库'"
+                      type="button"
+                      @click.stop="openTrackMenu(track, 'online')"
+                      class="w-8 h-8 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] hover:bg-black/[0.06] active:scale-90 transition cursor-pointer shrink-0"
+                      title="更多操作"
                     >
-                      <Icon v-if="track.saving" icon="mdi:loading" class="w-4 h-4 animate-spin" />
-                      <Icon v-else-if="track.saved" icon="mdi:check-circle" class="w-4 h-4" />
-                      <Icon v-else icon="mdi:content-save-outline" class="w-4 h-4" />
+                      <span class="more-dots"><i></i><i></i><i></i></span>
                     </button>
-                    <span v-else-if="hasToken && track.local_track_id" class="p-2 text-green-500" title="已在本地曲库中">
-                      <Icon icon="mdi:check-circle" class="w-4 h-4" />
-                    </span>
                   </div>
                 </div>
               </div>
@@ -570,18 +569,14 @@
                     </div>
                   </div>
                   <div class="flex items-center gap-1.5 shrink-0">
-                    <span v-if="track.original_duration" class="text-xs text-gray-400 tabular-nums">{{ track.original_duration }}</span>
+                    <span v-if="track.original_duration" class="text-xs text-[#86868b] tabular-nums">{{ track.original_duration }}</span>
                     <button
-                      v-if="hasToken"
-                      @click.stop="saveBiliTrack(track)"
-                      :disabled="track.saving || track.saved"
-                      class="p-2 rounded-full transition cursor-pointer"
-                      :class="track.saved ? 'text-green-500 cursor-default' : 'text-gray-400 hover:text-gray-700 hover:bg-gray-100'"
-                      :title="track.saved ? '已保存到音乐库' : '保存到音乐库'"
+                      type="button"
+                      @click.stop="openTrackMenu(track, 'bili')"
+                      class="w-8 h-8 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] hover:bg-black/[0.06] active:scale-90 transition cursor-pointer shrink-0"
+                      title="更多操作"
                     >
-                      <Icon v-if="track.saving" icon="mdi:loading" class="w-4 h-4 animate-spin" />
-                      <Icon v-else-if="track.saved" icon="mdi:check-circle" class="w-4 h-4" />
-                      <Icon v-else icon="mdi:content-save-outline" class="w-4 h-4" />
+                      <span class="more-dots"><i></i><i></i><i></i></span>
                     </button>
                   </div>
                 </div>
@@ -593,7 +588,20 @@
       </div>
     </div>
 
-    <!-- 保存结果提示 -->
+    <!-- iOS 统一歌曲操作弹窗 -->
+    <IosActionSheet
+      v-model="showActionSheet"
+      :title="activeMenuTrack?.title || ''"
+      :subtitle="activeMenuTrack?.artist_name || activeMenuTrack?.author || ''"
+      :cover="activeMenuCover"
+      :items="actionSheetItems"
+      @select="handleActionSheetSelect"
+    />
+
+    <TrackDetailModal v-model="showDetailModal" :track="activeMenuTrack" />
+    <EditTrackModal v-model="showEditModal" :track="activeMenuTrack" @success="handleLocalEditSuccess" />
+
+    <!-- 保存/下载结果提示 -->
     <AppleToast v-model="toastVisible" :message="toastMessage" :type="toastType" />
   </div>
 </template>
@@ -605,15 +613,125 @@ import { Icon } from '@iconify/vue'
 import request, { getBiliImageUrl, getNeteaseImageUrl } from '../api'
 import AppleToast from '../components/AppleToast.vue'
 import PlayingBars from '../components/PlayingBars.vue'
+import IosActionSheet from '../components/IosActionSheet.vue'
+import TrackDetailModal from '../components/TrackDetailModal.vue'
+import EditTrackModal from '../components/EditTrackModal.vue'
 import { useTokenExists } from '../composables/useTokenExists'
 import { usePlayerStore } from '../stores/player'
 import { trackFingerprint } from '../utils/streamUrl'
+import { directDownloadTrack } from '../utils/directDownload'
 import { DEFAULT_TRACK_COVER } from '../utils/placeholderCover'
 
 const emit = defineEmits(['play'])
 const router = useRouter()
 const hasToken = useTokenExists()
 const player = usePlayerStore()
+
+const isLossless = (fmt) => {
+  return ['FLAC', 'WAV', 'ALAC', 'APE'].includes(String(fmt || '').toUpperCase())
+}
+
+// ===== 统一 iOS 操作弹窗（保存到 NAS + 直接下载） =====
+const showActionSheet = ref(false)
+const activeMenuTrack = ref(null)
+const activeMenuKind = ref('online') // 'local' | 'online' | 'bili'
+const downloadingDirect = ref(false)
+const showDetailModal = ref(false)
+const showEditModal = ref(false)
+
+const activeMenuCover = computed(() => {
+  const t = activeMenuTrack.value
+  if (!t || !t.track_cover) return DEFAULT_TRACK_COVER
+  if (activeMenuKind.value === 'bili') return getBiliImageUrl(t.track_cover, 'small')
+  if (activeMenuKind.value === 'online') return getNeteaseImageUrl(t.track_cover, 120)
+  return t.track_cover
+})
+
+const actionSheetItems = computed(() => {
+  const t = activeMenuTrack.value
+  if (!t) return []
+  if (activeMenuKind.value === 'local') {
+    const items = [
+      { id: 'detail', label: '歌曲详情', icon: 'mdi:information-outline', chevron: true },
+      { id: 'direct_download', label: '直接下载', icon: 'mdi:cloud-download' },
+    ]
+    if (hasToken.value) {
+      items.push({ id: 'edit', label: '编辑歌曲信息', icon: 'mdi:pencil', chevron: true })
+    }
+    return items
+  }
+
+  const items = []
+  if (hasToken.value) {
+    const alreadyLocal = !!(t.local_track_id || t.saved)
+    items.push({
+      id: 'save_nas',
+      label: t.saving ? '正在保存到 NAS…' : alreadyLocal ? '已在 NAS 曲库中' : '保存到 NAS 曲库',
+      sublabel: alreadyLocal ? '本地已有无损副本' : '自动匹配高清封面与歌词并入库',
+      icon: alreadyLocal ? 'mdi:check-circle' : 'mdi:content-save-outline',
+      accent: alreadyLocal ? 'green' : undefined,
+      loading: !!t.saving,
+      disabled: alreadyLocal,
+      keepOpen: true,
+    })
+  }
+  items.push({
+    id: 'direct_download',
+    label: downloadingDirect.value ? '正在封装封面与歌词…' : '直接下载',
+    sublabel: '自动内嵌封面与歌词，直接保存到本机',
+    icon: 'mdi:cloud-download',
+    loading: downloadingDirect.value,
+    keepOpen: false,
+  })
+  return items
+})
+
+const openTrackMenu = (track, kind) => {
+  activeMenuTrack.value = track
+  activeMenuKind.value = kind
+  showActionSheet.value = true
+}
+
+const handleActionSheetSelect = async (item) => {
+  const track = activeMenuTrack.value
+  if (!track) return
+  if (item.id === 'detail') {
+    showDetailModal.value = true
+  } else if (item.id === 'edit') {
+    showEditModal.value = true
+  } else if (item.id === 'save_nas') {
+    if (activeMenuKind.value === 'bili') {
+      await saveBiliTrack(track)
+    } else {
+      await saveOnlineTrack(track)
+    }
+  } else if (item.id === 'direct_download') {
+    await handleDirectDownload(track, activeMenuKind.value)
+  }
+}
+
+const handleDirectDownload = async (track, kind) => {
+  if (downloadingDirect.value) return
+  downloadingDirect.value = true
+  const needPack = !(kind === 'local' || (kind === 'online' && track.local_track_id))
+  if (needPack) {
+    showToast(`正在为「${track.title}」封装封面与歌词，请稍候…`, 'info')
+  }
+  try {
+    const msg = await directDownloadTrack(track, kind)
+    showToast(msg, 'success')
+  } catch (err) {
+    showToast(err?.message || '下载失败，请稍后重试', 'error')
+  } finally {
+    downloadingDirect.value = false
+  }
+}
+
+const handleLocalEditSuccess = (updated) => {
+  if (!updated) return
+  const target = localTracks.value.find((t) => t.id === updated.id)
+  if (target) Object.assign(target, updated)
+}
 
 const isPlayingTrack = (track) => {
   if (!player.currentTrack || !track) return false
@@ -1040,5 +1158,18 @@ onDeactivated(() => {
 }
 .hide-scrollbar::-webkit-scrollbar {
   display: none;
+}
+.more-dots {
+  display: flex;
+  align-items: center;
+  gap: 2.5px;
+  line-height: 0;
+}
+.more-dots i {
+  display: block;
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background-color: currentColor;
 }
 </style>

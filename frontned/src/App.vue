@@ -130,16 +130,27 @@
       </div>
 
       <div class="hidden md:flex items-center justify-end space-x-3 lg:space-x-4 w-1/3 text-gray-500">
-        <!-- 派对模式实时状态胶囊 -->
+        <!-- 多设备同步：Apple AirPlay 风格波纹图标 + 微型在线台数角标 -->
         <router-link
           v-if="sync.enabled.value"
           to="/settings"
-          class="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-colors shrink-0"
-          :class="sync.status.value === 'connected' ? 'bg-[#0071e3]/10 text-[#0071e3] hover:bg-[#0071e3]/15' : 'bg-[#f2f2f7] text-[#86868b]'"
-          title="多设备同步播放状态"
+          class="relative p-2 rounded-xl transition-colors shrink-0 flex items-center justify-center"
+          :class="sync.status.value === 'connected' ? 'text-[#0071e3] hover:bg-[#0071e3]/10' : 'text-[#86868b] hover:bg-black/[0.05]'"
+          :title="sync.status.value === 'connected' ? `多设备同步 · 在线 ${sync.online.value} 台 · 本机为${sync.isLeader.value ? '主机' : '从机'}` : '多设备同步连接中…'"
         >
-          <span class="w-1.5 h-1.5 rounded-full" :class="sync.status.value === 'connected' ? 'bg-[#34c759]' : 'bg-[#ff9500]'"></span>
-          <span>同步 · {{ sync.online.value }}台</span>
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5.6 17.4a8.5 8.5 0 1 1 12.8 0" />
+            <path d="M8.5 14.5a4.8 4.8 0 1 1 7 0" />
+            <polygon points="12 13.8 15.8 19.5 8.2 19.5" fill="currentColor" stroke="none" />
+          </svg>
+          <span
+            v-if="sync.status.value === 'connected' && sync.online.value > 0"
+            class="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-[#0071e3] text-white text-[9.5px] font-bold leading-none flex items-center justify-center ring-2 ring-white tabular-nums"
+          >{{ sync.online.value }}</span>
+          <span
+            v-else
+            class="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#ff9500] ring-2 ring-white animate-pulse"
+          ></span>
         </router-link>
 
         <!-- 桌面端音量控制 -->

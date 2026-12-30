@@ -100,8 +100,10 @@
         </div>
         <div class="hidden lg:flex landscape:flex w-20 justify-center">
           <span
-            class="px-2 py-0.5 rounded-[6px] text-[10.5px] font-semibold uppercase tracking-wide"
-            :class="isLossless(track.format) ? 'bg-[#0071e3]/10 text-[#0071e3]' : 'bg-[#f2f2f7] text-[#86868b]'"
+            class="uppercase tracking-wider tabular-nums"
+            :class="isLossless(track.format)
+              ? 'px-1.5 py-[1px] rounded-[4px] text-[10px] font-medium text-[#6e6e73] border border-black/[0.14]'
+              : 'text-[10px] font-medium text-[#a1a1a6]'"
           >
             {{ track.format || '-' }}
           </span>

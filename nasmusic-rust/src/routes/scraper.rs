@@ -1285,3 +1285,31 @@ pub async fn bilibili_lyrics(
     }))
     .into_response()
 }
+
+/// 供导出/下载复用的统一歌词抓取（QQ 音乐优先 + LRCLIB 兜底）
+pub async fn fetch_lyrics_for_track(http: &reqwest::Client, title: &str, artist: &str) -> String {
+    let t = title.trim();
+    if t.is_empty() {
+        return String::new();
+    }
+    let res = fetch_lyrics_unified(http, t, artist.trim()).await;
+    if res.success {
+        res.lyrics
+    } else {
+        String::new()
+    }
+}
+
+/// 供 B 站下载/导出复用的歌词抓取（先清洗 B 站视频标题，再走统一歌词引擎）
+pub async fn fetch_bili_lyrics_text(http: &reqwest::Client, raw_title: &str) -> String {
+    let parsed = clean_bilibili_title(raw_title);
+    if parsed.song_name.is_empty() {
+        return String::new();
+    }
+    let res = fetch_lyrics_unified(http, &parsed.song_name, &parsed.artist_name).await;
+    if res.success {
+        res.lyrics
+    } else {
+        String::new()
+    }
+}

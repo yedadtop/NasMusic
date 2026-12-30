@@ -137,29 +137,31 @@
             </div>
           </div>
 
-          <div class="flex items-center gap-2 shrink-0">
+          <div class="flex items-center gap-1.5 shrink-0">
             <span class="text-xs text-[#86868b] tabular-nums w-10 text-right">
               {{ formatDuration(track.duration) }}
             </span>
             <button
-              v-if="hasToken && !track.local_track_id"
-              @click.stop="saveOnlineTrack(track)"
-              :disabled="track.saving || track.saved"
-              class="p-2 rounded-full transition cursor-pointer"
-              :class="track.saved ? 'text-[#34c759] cursor-default' : 'text-[#86868b] hover:text-[#1d1d1f] hover:bg-black/[0.06]'"
-              :title="track.saved ? '已保存到音乐库' : '保存到 NAS 曲库'"
+              type="button"
+              @click.stop="openTrackMenu(track)"
+              class="w-8 h-8 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] hover:bg-black/[0.06] active:scale-90 transition cursor-pointer shrink-0"
+              title="更多操作"
             >
-              <Icon v-if="track.saving" icon="mdi:loading" class="w-4 h-4 animate-spin" />
-              <Icon v-else-if="track.saved" icon="mdi:check-circle" class="w-4 h-4" />
-              <Icon v-else icon="mdi:content-save-outline" class="w-4 h-4" />
+              <span class="more-dots"><i></i><i></i><i></i></span>
             </button>
-            <span v-else-if="hasToken && track.local_track_id" class="p-2 text-[#34c759]" title="已在本地曲库中">
-              <Icon icon="mdi:check-circle" class="w-4 h-4" />
-            </span>
           </div>
         </div>
       </div>
     </template>
+
+    <IosActionSheet
+      v-model="showActionSheet"
+      :title="activeMenuTrack?.title || ''"
+      :subtitle="activeMenuTrack?.artist_name || ''"
+      :cover="activeMenuTrack?.track_cover ? getNeteaseImageUrl(activeMenuTrack.track_cover, 120) : DEFAULT_TRACK_COVER"
+      :items="actionSheetItems"
+      @select="handleActionSheetSelect"
+    />
 
     <AppleToast v-model="toastVisible" :message="toastMessage" :type="toastType" />
   </div>
@@ -172,9 +174,11 @@ import { Icon } from '@iconify/vue'
 import request, { getNeteaseImageUrl } from '../api'
 import AppleToast from '../components/AppleToast.vue'
 import PlayingBars from '../components/PlayingBars.vue'
+import IosActionSheet from '../components/IosActionSheet.vue'
 import { useTokenExists } from '../composables/useTokenExists'
 import { usePlayerStore } from '../stores/player'
 import { trackFingerprint } from '../utils/streamUrl'
+import { directDownloadTrack } from '../utils/directDownload'
 import { DEFAULT_TRACK_COVER } from '../utils/placeholderCover'
 
 const emit = defineEmits(['play'])
@@ -194,6 +198,65 @@ const tracks = ref([])
 const toastVisible = ref(false)
 const toastMessage = ref('')
 const toastType = ref('success')
+
+const showActionSheet = ref(false)
+const activeMenuTrack = ref(null)
+const downloadingDirect = ref(false)
+
+const actionSheetItems = computed(() => {
+  const t = activeMenuTrack.value
+  if (!t) return []
+  const items = []
+  if (hasToken.value) {
+    const alreadyLocal = !!(t.local_track_id || t.saved)
+    items.push({
+      id: 'save_nas',
+      label: t.saving ? '正在保存到 NAS…' : alreadyLocal ? '已在 NAS 曲库中' : '保存到 NAS 曲库',
+      sublabel: alreadyLocal ? '本地已有无损副本' : '自动匹配高清封面与歌词并入库',
+      icon: alreadyLocal ? 'mdi:check-circle' : 'mdi:content-save-outline',
+      accent: alreadyLocal ? 'green' : undefined,
+      loading: !!t.saving,
+      disabled: alreadyLocal,
+      keepOpen: true,
+    })
+  }
+  items.push({
+    id: 'direct_download',
+    label: downloadingDirect.value ? '正在封装封面与歌词…' : '直接下载',
+    sublabel: '自动内嵌封面与歌词，直接保存到本机',
+    icon: 'mdi:cloud-download',
+    loading: downloadingDirect.value,
+    keepOpen: false,
+  })
+  return items
+})
+
+const openTrackMenu = (track) => {
+  activeMenuTrack.value = track
+  showActionSheet.value = true
+}
+
+const handleActionSheetSelect = async (item) => {
+  const track = activeMenuTrack.value
+  if (!track) return
+  if (item.id === 'save_nas') {
+    await saveOnlineTrack(track)
+  } else if (item.id === 'direct_download') {
+    if (downloadingDirect.value) return
+    downloadingDirect.value = true
+    if (!track.local_track_id) {
+      showToast(`正在为「${track.title}」封装封面与歌词，请稍候…`, 'info')
+    }
+    try {
+      const msg = await directDownloadTrack(track, 'online')
+      showToast(msg, 'success')
+    } catch (err) {
+      showToast(err?.message || '下载失败，请稍后重试', 'error')
+    } finally {
+      downloadingDirect.value = false
+    }
+  }
+}
 
 const showToast = (msg, type = 'success') => {
   toastMessage.value = msg
@@ -302,5 +365,18 @@ onMounted(() => {
 .hero-blur-bg {
   filter: blur(55px);
   transform: scale(1.25);
+}
+.more-dots {
+  display: flex;
+  align-items: center;
+  gap: 2.5px;
+  line-height: 0;
+}
+.more-dots i {
+  display: block;
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background-color: currentColor;
 }
 </style>

@@ -92,19 +92,8 @@
               <h2 class="text-xl landscape:text-xl md:text-2xl font-bold truncate tracking-tight text-white drop-shadow-sm w-full">
                 {{ player.currentTrack?.title || '未知歌曲' }}
               </h2>
-              <div class="flex items-center gap-2 mt-1 landscape:mt-1 md:mt-1.5 min-w-0">
-                <span class="text-sm landscape:text-sm md:text-base text-white/70 truncate font-medium">
-                  {{ player.currentTrack?.artist_name || '未知歌手' }}
-                </span>
-                <button
-                  v-if="audioBadgeLabel"
-                  type="button"
-                  @click.stop="onAudioBadgeClick"
-                  class="px-2 py-0.5 rounded-full bg-white/14 hover:bg-white/24 text-white/90 text-[10.5px] font-semibold tracking-wide shrink-0 transition cursor-pointer backdrop-blur-sm"
-                  :title="player.currentTrack?.is_online ? '点击切换音源' : '点击查看音频详情'"
-                >
-                  {{ audioBadgeLabel }}
-                </button>
+              <div class="text-sm landscape:text-sm md:text-base text-white/70 truncate mt-1 landscape:mt-1 md:mt-1.5 font-medium w-full">
+                {{ player.currentTrack?.artist_name || '未知歌手' }}
               </div>
             </div>
 
@@ -113,9 +102,9 @@
                 type="button"
                 @click="showOptionsMenu = true"
                 title="更多操作"
-                class="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 active:scale-90 text-white flex items-center justify-center transition backdrop-blur-md cursor-pointer focus-visible:outline-none"
+                class="p-1.5 text-white/75 hover:text-white active:scale-90 transition cursor-pointer focus-visible:outline-none"
               >
-                <Icon icon="mdi:dots-horizontal" class="w-5 h-5" />
+                <Icon icon="mdi:dots-vertical" class="w-5 h-5" />
               </button>
             </div>
           </div>
@@ -165,10 +154,10 @@
               <Icon icon="mdi:skip-next" class="w-6 h-6 md:w-7 md:h-7" />
             </button>
             <button
-              class="w-9 h-9 rounded-full flex items-center justify-center active:scale-90 transition cursor-pointer focus-visible:outline-none"
+              class="p-2 active:scale-90 transition cursor-pointer focus-visible:outline-none"
               :class="player.playMode === 'shuffle' || player.playMode === 'single'
-                ? 'bg-white/22 text-white'
-                : 'text-white/65 hover:text-white hover:bg-white/12'"
+                ? 'text-white'
+                : 'text-white/55 hover:text-white'"
               @click="player.togglePlayMode()"
               title="切换播放模式"
             >

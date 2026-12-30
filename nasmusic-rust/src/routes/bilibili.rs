@@ -7,6 +7,7 @@ use crate::db::{
     set_track_artists,
 };
 use crate::online_config::load_online_config;
+use crate::routes::scraper::fetch_bili_lyrics_text;
 use crate::state::AppState;
 use anyhow::{anyhow, Result};
 use axum::{
@@ -18,6 +19,7 @@ use axum::{
 };
 use futures::StreamExt;
 use md5::{Digest, Md5};
+use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use regex::Regex;
 use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
@@ -935,29 +937,32 @@ pub async fn bili_download(
             .into_response();
     }
 
-    // 下载封面（失败不影响保存）
-    let mut cover_jpeg: Option<Vec<u8>> = None;
-    if !cover_url.is_empty() {
-        if cover_url.starts_with("//") {
-            cover_url = format!("https:{}", cover_url);
-        }
-        if let Ok(ir) = state
-            .http
-            .get(&cover_url)
-            .header("Referer", BILI_REFERER)
-            .timeout(Duration::from_secs(20))
-            .send()
-            .await
-        {
-            if let Ok(raw) = ir.bytes().await {
-                if let Ok(sq) = encode_cover_jpeg(&raw, None, true) {
-                    cover_jpeg = Some(sq);
-                }
+    // 并发下载封面与匹配歌词（失败不影响保存）
+    let (cover_jpeg, bili_lyrics) = tokio::join!(
+        async {
+            if cover_url.is_empty() {
+                return None;
             }
-        }
-    }
+            let url = if cover_url.starts_with("//") {
+                format!("https:{}", cover_url)
+            } else {
+                cover_url.clone()
+            };
+            let ir = state
+                .http
+                .get(&url)
+                .header("Referer", BILI_REFERER)
+                .timeout(Duration::from_secs(20))
+                .send()
+                .await
+                .ok()?;
+            let raw = ir.bytes().await.ok()?;
+            encode_cover_jpeg(&raw, Some(600), true).ok()
+        },
+        fetch_bili_lyrics_text(&state.http, &title)
+    );
 
-    // 阻塞任务：ffmpeg remux + 写入标签与封面 + 入库
+    // 阻塞任务：ffmpeg remux + 写入标签/歌词/封面 + 入库
     let state_c = state.clone();
     let fp_c = file_path.clone();
     let title_c = title.clone();
@@ -972,7 +977,7 @@ pub async fn bili_download(
             Some(&author_c),
             Some("Bilibili"),
             Some(&author_c),
-            None,
+            if bili_lyrics.trim().is_empty() { None } else { Some(&bili_lyrics) },
         )
         .is_ok();
         if let Some(ref cov) = cover_jpeg {
@@ -1002,8 +1007,8 @@ pub async fn bili_download(
         let fp_str = fp_c.to_string_lossy().to_string();
         conn.execute(
             "INSERT INTO library_track (title, file_path, lyrics, cover_thumbnail, duration, format, added_at, album_id, artist_id, search_text)
-             VALUES (?1, ?2, '', ?3, ?4, 'm4a', ?5, ?6, ?7, '')",
-            params![title_c, fp_str, cover_rel, duration, now_iso(), album_id, primary_artist_id],
+             VALUES (?1, ?2, ?3, ?4, ?5, 'm4a', ?6, ?7, ?8, '')",
+            params![title_c, fp_str, bili_lyrics, cover_rel, duration, now_iso(), album_id, primary_artist_id],
         )?;
         let track_id = conn.last_insert_rowid();
 
@@ -1046,4 +1051,212 @@ pub async fn bili_download(
         )
             .into_response(),
     }
+}
+
+#[derive(Deserialize)]
+pub struct BiliExportQuery {
+    pub bvid: Option<String>,
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub cover: Option<String>,
+}
+
+/// GET /api/scraper/bili/export — 直接下载 B 站音频到浏览器（不入 NAS 曲库，自动 remux + 内嵌封面与歌词）
+pub async fn bili_export(
+    State(state): State<AppState>,
+    Query(q): Query<BiliExportQuery>,
+) -> Response {
+    let bvid = q.bvid.unwrap_or_default().trim().to_string();
+    let mut title = q.title.unwrap_or_default().trim().to_string();
+    let mut author = q.author.unwrap_or_default().trim().to_string();
+    let mut cover_url = q.cover.unwrap_or_default().trim().to_string();
+
+    if bvid.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "message": "bvid 参数不能为空" })),
+        )
+            .into_response();
+    }
+
+    let info = match fetch_video_info(&state, &bvid).await {
+        Ok(i) => i,
+        Err(e) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "message": format!("获取视频信息失败: {}", e) })),
+            )
+                .into_response();
+        }
+    };
+    if title.is_empty() {
+        title = strip_html_tags(info.get("title").and_then(|v| v.as_str()).unwrap_or(&bvid));
+    }
+    if author.is_empty() {
+        author = info
+            .pointer("/owner/name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Unknown Artist")
+            .to_string();
+    }
+    if cover_url.is_empty() {
+        cover_url = info
+            .get("pic")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+    }
+    let cid = info
+        .get("cid")
+        .and_then(|v| v.as_i64())
+        .or_else(|| info.pointer("/pages/0/cid").and_then(|v| v.as_i64()))
+        .unwrap_or(0);
+
+    let playdata = match fetch_dash_audio(&state, &bvid, cid).await {
+        Ok(d) => d,
+        Err(e) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "message": format!("获取音频流失败: {}", e) })),
+            )
+                .into_response();
+        }
+    };
+    let streams = playdata
+        .pointer("/dash/audio")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let Some(best) = select_best_audio(&streams) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "message": "未找到可用的音频流" })),
+        )
+            .into_response();
+    };
+    let audio_url = best
+        .get("baseUrl")
+        .or_else(|| best.get("base_url"))
+        .or_else(|| best.get("src"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    let tmp_path = std::env::temp_dir().join(format!(
+        "nasmusic_bili_{}.m4a",
+        uuid::Uuid::new_v4().simple()
+    ));
+
+    let dl_resp = state
+        .http
+        .get(audio_url)
+        .header("Referer", BILI_REFERER)
+        .timeout(Duration::from_secs(120))
+        .send()
+        .await;
+    let Ok(up) = dl_resp else {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "message": "拉取 B 站音频流失败" })),
+        )
+            .into_response();
+    };
+    if !up.status().is_success() {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "message": format!("拉取 B 站音频流失败: HTTP {}", up.status()) })),
+        )
+            .into_response();
+    }
+
+    let write_res: Result<()> = async {
+        let mut out = tokio::fs::File::create(&tmp_path).await?;
+        let mut stream = up.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let b = chunk?;
+            out.write_all(&b).await?;
+        }
+        out.flush().await?;
+        Ok(())
+    }
+    .await;
+
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "message": format!("下载音频流失败: {}", e) })),
+        )
+            .into_response();
+    }
+
+    let (cover_jpeg, bili_lyrics) = tokio::join!(
+        async {
+            if cover_url.is_empty() {
+                return None;
+            }
+            let url = if cover_url.starts_with("//") {
+                format!("https:{}", cover_url)
+            } else {
+                cover_url.clone()
+            };
+            let ir = state
+                .http
+                .get(&url)
+                .header("Referer", BILI_REFERER)
+                .timeout(Duration::from_secs(20))
+                .send()
+                .await
+                .ok()?;
+            let raw = ir.bytes().await.ok()?;
+            encode_cover_jpeg(&raw, Some(600), true).ok()
+        },
+        fetch_bili_lyrics_text(&state.http, &title)
+    );
+
+    let ffmpeg_bin = state.config.ffmpeg_bin.clone();
+    let tmp_c = tmp_path.clone();
+    let title_c = title.clone();
+    let author_c = author.clone();
+
+    let final_bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
+        let _ = remux_audio_file(&tmp_c, &ffmpeg_bin);
+        let _ = write_audio_tags(
+            &tmp_c,
+            Some(&title_c),
+            Some(&author_c),
+            Some("Bilibili"),
+            Some(&author_c),
+            if bili_lyrics.trim().is_empty() { None } else { Some(&bili_lyrics) },
+        );
+        if let Some(ref cov) = cover_jpeg {
+            let _ = write_audio_cover(&tmp_c, cov);
+        }
+        let data = fs::read(&tmp_c)?;
+        let _ = fs::remove_file(&tmp_c);
+        Ok(data)
+    })
+    .await;
+
+    let bytes = match final_bytes {
+        Ok(Ok(b)) => b,
+        _ => {
+            let _ = fs::remove_file(&tmp_path);
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "message": "封装音频标签失败" })),
+            )
+                .into_response();
+        }
+    };
+
+    let filename = format!("{} - {}.m4a", sanitize_bili_filename(&title), sanitize_bili_filename(&author));
+    let encoded = utf8_percent_encode(&filename, NON_ALPHANUMERIC).to_string();
+    let mut out = Response::new(Body::from(bytes));
+    *out.status_mut() = StatusCode::OK;
+    let h = out.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("audio/mp4"));
+    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename*=UTF-8''{}", encoded)) {
+        h.insert(header::CONTENT_DISPOSITION, v);
+    }
+    out
 }

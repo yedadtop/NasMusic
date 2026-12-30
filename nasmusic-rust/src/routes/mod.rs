@@ -91,6 +91,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/scraper/bili/playurl", get(bilibili::bili_playurl))
         .route("/api/scraper/bili/proxy", get(bilibili::bili_proxy_stream))
         .route("/api/scraper/bili/download", post(bilibili::bili_download))
+        .route("/api/scraper/bili/export", get(bilibili::bili_export))
         // 5b. Discover (NetEase) & Multi-source Online Playback / Config
         .route("/api/discover/home", get(discover::discover_home))
         .route("/api/discover/playlist/{id}", get(discover::discover_playlist))
@@ -120,6 +121,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/online/playurl", get(discover::online_playurl))
         .route("/api/online/proxy", get(discover::online_proxy_stream))
         .route("/api/online/download", post(discover::online_download))
+        .route("/api/online/export", get(discover::online_export))
         // 6. Audio Stream & Download (原生 Range，无需 Nginx)
         .route("/stream/{id}", get(stream::stream_audio))
         .route("/stream/{id}/download", get(stream::download_audio))
