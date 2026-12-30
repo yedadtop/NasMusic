@@ -205,6 +205,7 @@ fn scan_local_directory(
         deleted_count = conn
             .query_row("SELECT COUNT(*) FROM library_track", [], |r| r.get(0))
             .unwrap_or(0);
+        let _ = conn.execute("DELETE FROM library_playlist_tracks", []);
         let _ = conn.execute("DELETE FROM library_track_artists", []);
         let _ = conn.execute("DELETE FROM library_track", []);
         let _ = conn.execute("DELETE FROM library_album", []);
@@ -467,7 +468,10 @@ pub async fn get_config(State(state): State<AppState>) -> Response {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"message": "DB error"}))).into_response();
     };
     let mut map = serde_json::Map::new();
-    if let Ok(mut stmt) = conn.prepare("SELECT key, value, description, updated_at FROM scanner_systemconfig") {
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT key, value, description, updated_at FROM scanner_systemconfig
+         WHERE key NOT IN ('api_token', 'netease_cookie', 'setup_completed')",
+    ) {
         if let Ok(rows) = stmt.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -506,6 +510,13 @@ pub async fn put_config(
     let Some(key) = body.key.filter(|k| !k.trim().is_empty()) else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "message": "key 和 value 不能为空" }))).into_response();
     };
+    if matches!(key.as_str(), "api_token" | "setup_completed") {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "detail": "该系统配置项不支持通过此接口修改" })),
+        )
+            .into_response();
+    }
     let Some(value) = body.value else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "message": "key 和 value 不能为空" }))).into_response();
     };

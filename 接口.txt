@@ -29,6 +29,45 @@
   - `POST /api/scraper/lyrics/bilibili/`（B 站歌曲歌词获取）：播放 B 站歌曲时前端自动调用，为保证无令牌用户正常播放不弹鉴权提示，已豁免令牌校验。
 - **前端行为补充**：无令牌时需令牌的按钮自动隐藏（音乐库编辑/删除、B 站保存、歌词编辑保存、播放详情修改）；设置页仅显示「鉴权」选项卡，验证保存令牌后其余选项卡（设置/刮削/回收站）才显示。
 
+### 0.1 首次初始化状态查询
+
+- **接口地址**：`GET /api/system/setup-status/`
+- **鉴权**：无需令牌（只读，绝不返回令牌明文）
+- **返回格式**（HTTP 200 OK）：
+  ```json
+  {
+    "initialized": false,
+    "token_configured": false,
+    "locked_by_cli": false,
+    "has_music_path": true,
+    "music_path": "C:\\D\\music"
+  }
+  ```
+- **说明**：
+  - 若启动时显式传入 `--api-token` / `NASMUSIC_API_TOKEN`，系统自动视为已初始化（`initialized: true, locked_by_cli: true`），兼容已有生产部署；
+  - 若未传入启动参数且数据库中尚无 `setup_completed = '1'`，返回 `initialized: false`，前端弹出首次初始化页面。
+
+### 0.2 一次性首次初始化
+
+- **接口地址**：`POST /api/system/setup/`
+- **鉴权**：仅当 `initialized == false` 时放行；完成初始化后该接口永久返回 `403 Forbidden`，防止重复覆盖令牌。
+- **Body 参数**：
+  - `api_token` (string): 设置的新访问令牌（当 `disable_auth` 为 `false` 时必填）
+  - `disable_auth` (boolean): 可选，为 `true` 时关闭令牌校验
+  - `music_path` (string): 可选，音乐库物理路径（当 `scan_now` 为 `true` 时必填）
+  - `scan_now` (boolean): 可选，保存后是否立即启动后台扫描
+- **返回格式**（HTTP 200 OK）：
+  ```json
+  {
+    "success": true,
+    "initialized": true,
+    "token_configured": true,
+    "music_path": "C:\\D\\music",
+    "scan_task_id": null,
+    "message": "系统初始化完成"
+  }
+  ```
+
 ---
 
 ## 1. 获取/播放音频流
@@ -1262,6 +1301,67 @@
   }
   ```
 - **说明**：纯内存实现，服务器重启后会话重置（重启本就会中断音频流）
+
+---
+
+## 33. 播放列表（歌单）
+
+### 33.1 获取所有播放列表
+
+- **接口地址**：`GET /api/playlists/`
+- **鉴权**：无需令牌（只读）
+- **Query 参数**（可选）：
+  - `search` (string): 按列表名称或简介模糊筛选
+  - `track_id` (int): 传入歌曲 ID 时，返回项会附带 `contains_track` 布尔字段，用于标识该播放列表是否已包含此歌曲
+- **返回格式**（HTTP 200 OK）：
+  ```json
+  {
+    "count": 1,
+    "results": [
+      {
+        "id": 1,
+        "name": "纯音乐",
+        "description": "工作与睡前听的轻音乐",
+        "track_count": 12,
+        "cover": "http://127.0.0.1:8000/media/covers/tracks/track_56_thumb.jpg",
+        "covers": ["...最多 4 张不重复封面 URL，满 4 张前端渲染 2x2 四宫格..."],
+        "created_at": "2026-12-30T18:10:00.000000",
+        "updated_at": "2026-12-30T18:12:00.000000",
+        "contains_track": true
+      }
+    ]
+  }
+  ```
+
+### 33.2 新建播放列表
+
+- **接口地址**：`POST /api/playlists/`
+- **鉴权**：**需要令牌**
+- **Body 参数**：
+  - `name` (string): **必填**，长度 1~100，不允许重名（忽略大小写）
+  - `description` (string): 可选，简介
+- **返回**：HTTP 201 Created，返回新建的播放列表摘要；重名返回 HTTP 409 Conflict。
+
+### 33.3 获取播放列表详情及曲目
+
+- **接口地址**：`GET /api/playlists/{id}/`
+- **鉴权**：无需令牌（只读）
+- **Query 参数**（可选）：
+  - `ordering` (string): `added_at`（默认，最早加入在前）、`-added_at`（最近加入在前）、`title`（按歌名升序）
+- **返回**：包含列表摘要字段及完整 `tracks` 数组（元素结构同 `GET /api/tracks/`）。
+
+### 33.4 修改 / 删除播放列表
+
+- **修改**：`PUT` 或 `PATCH /api/playlists/{id}/`（**需要令牌**），Body 可传 `name`、`description`
+- **删除**：`DELETE /api/playlists/{id}/`（**需要令牌**），仅删除列表及关联关系，不删除磁盘音频文件
+
+### 33.5 添加 / 移除播放列表歌曲
+
+- **添加歌曲**：`POST /api/playlists/{id}/tracks/`（**需要令牌**）
+  - Body：`{ "track_id": 56 }` 或 `{ "track_ids": [56, 57] }`
+  - 自动去重（`INSERT OR IGNORE`），返回 `{ "success": true, "playlist_id": 1, "added_count": 1, "already_exists": false, "track_count": 13 }`
+- **移除歌曲**：`DELETE /api/playlists/{id}/tracks/{track_id}/`（**需要令牌**）
+  - 仅移出播放列表，不删除本地曲库文件
 
 ---
 

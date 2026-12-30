@@ -90,13 +90,14 @@
 
     <TrackDetailModal v-model="showDetailModal" :track="activeTrack" />
     <EditTrackModal v-model="showEditModal" :track="activeTrack" @success="handleEditSuccess" />
+    <AddToPlaylistModal v-model="showAddToPlaylistModal" :track="activeTrack" />
     <AppleToast v-model="toastVisible" :message="toastMessage" :type="toastType" />
   </div>
 </template>
 
 <script setup>
 import { ref, computed } from 'vue'
-import { STREAM_BASE_URL } from '../api'
+import request, { STREAM_BASE_URL } from '../api'
 import { usePlayerStore } from '../stores/player'
 import { useTokenExists } from '../composables/useTokenExists'
 import { DEFAULT_TRACK_COVER } from '../utils/placeholderCover'
@@ -104,6 +105,7 @@ import PlayingBars from './PlayingBars.vue'
 import IosActionSheet from './IosActionSheet.vue'
 import TrackDetailModal from './TrackDetailModal.vue'
 import EditTrackModal from './EditTrackModal.vue'
+import AddToPlaylistModal from './AddToPlaylistModal.vue'
 import AppleToast from './AppleToast.vue'
 
 const props = defineProps({
@@ -118,10 +120,14 @@ const props = defineProps({
   showIndex: {
     type: Boolean,
     default: false
+  },
+  playlistId: {
+    type: [Number, String],
+    default: null
   }
 })
 
-defineEmits(['play'])
+const emit = defineEmits(['play', 'removed-from-playlist'])
 
 const player = usePlayerStore()
 const hasToken = useTokenExists()
@@ -129,6 +135,7 @@ const hasToken = useTokenExists()
 const showActionSheet = ref(false)
 const showDetailModal = ref(false)
 const showEditModal = ref(false)
+const showAddToPlaylistModal = ref(false)
 const activeTrack = ref(null)
 const toastVisible = ref(false)
 const toastMessage = ref('')
@@ -146,7 +153,11 @@ const actionItems = computed(() => {
     { id: 'download', label: '下载到本地', icon: 'mdi:cloud-download' },
   ]
   if (hasToken.value) {
+    items.push({ id: 'add-to-playlist', label: '添加到播放列表', icon: 'mdi:playlist-plus', chevron: true })
     items.push({ id: 'edit', label: '编辑歌曲信息', icon: 'mdi:pencil', chevron: true })
+    if (props.playlistId) {
+      items.push({ id: 'remove-from-playlist', label: '从此播放列表移除', icon: 'mdi:playlist-remove', danger: true })
+    }
   }
   return items
 })
@@ -156,7 +167,7 @@ const openMore = (track) => {
   showActionSheet.value = true
 }
 
-const handleAction = (item) => {
+const handleAction = async (item) => {
   const track = activeTrack.value
   if (!track) return
   if (item.id === 'detail') {
@@ -170,8 +181,22 @@ const handleAction = (item) => {
     toastMessage.value = `正在下载「${track.title}」`
     toastType.value = 'success'
     toastVisible.value = true
+  } else if (item.id === 'add-to-playlist') {
+    showAddToPlaylistModal.value = true
   } else if (item.id === 'edit') {
     showEditModal.value = true
+  } else if (item.id === 'remove-from-playlist' && props.playlistId) {
+    try {
+      await request.delete(`/playlists/${props.playlistId}/tracks/${track.id}/`)
+      toastMessage.value = `已将「${track.title}」移出播放列表`
+      toastType.value = 'success'
+      toastVisible.value = true
+      emit('removed-from-playlist', track)
+    } catch (err) {
+      toastMessage.value = err?.response?.data?.detail || '移除失败，请重试'
+      toastType.value = 'error'
+      toastVisible.value = true
+    }
   }
 }
 

@@ -35,22 +35,32 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     let auto_open = !cfg.no_open;
     let proxy_rules = cfg.parsed_proxy_rules();
+    let db_display = cfg.db_path.display().to_string();
+    let media_display = cfg.media_dir.display().to_string();
+    let web_dir_display = cfg.web_dir.as_ref().map(|d| d.display().to_string());
+
+    let state = AppState::new(cfg, db_pool);
+    let auth_state = state.auth_snapshot();
 
     tracing::info!("==================================================");
     tracing::info!("  NasMusic (Rust Single-Binary Server)");
     tracing::info!("  URL    : {} (bind: {})", browser_url, bind_addr);
-    tracing::info!("  SQLite : {}", cfg.db_path.display());
-    tracing::info!("  Media  : {}", cfg.media_dir.display());
-    match &cfg.web_dir {
-        Some(d) => tracing::info!("  Web UI : external ({})", d.display()),
+    tracing::info!("  SQLite : {}", db_display);
+    tracing::info!("  Media  : {}", media_display);
+    match &web_dir_display {
+        Some(d) => tracing::info!("  Web UI : external ({})", d),
         None => tracing::info!("  Web UI : embedded (built-in Vue SPA)"),
     }
     tracing::info!(
         "  Auth   : {}",
-        if cfg.api_token.is_empty() {
+        if !auth_state.initialized {
+            "PENDING FIRST-TIME SETUP (open web UI to initialize)"
+        } else if auth_state.token.is_empty() {
             "DISABLED"
+        } else if auth_state.locked_by_cli {
+            "ENABLED (CLI/env token)"
         } else {
-            "ENABLED (token configured)"
+            "ENABLED (configured via setup)"
         }
     );
     for r in &proxy_rules {
@@ -58,7 +68,6 @@ async fn main() -> anyhow::Result<()> {
     }
     tracing::info!("==================================================");
 
-    let state = AppState::new(cfg, db_pool);
     let app = routes::build_router(state);
     // 在路由匹配前统一去掉尾部斜杠（兼容 Django 风格的 /api/tracks/ 与 /api/tracks）
     let service = tower::Layer::layer(

@@ -3,6 +3,7 @@ pub mod bilibili;
 pub mod discover;
 pub mod library;
 pub mod playback;
+pub mod playlists;
 pub mod scanner;
 pub mod scraper;
 pub mod stream;
@@ -26,8 +27,10 @@ pub fn build_router(state: AppState) -> Router {
     let media_service = ServeDir::new(&state.config.media_dir);
 
     let api_router = Router::new()
-        // 0. Auth
+        // 0. Auth & First-Time Setup
         .route("/api/auth/verify", post(auth::verify_token))
+        .route("/api/system/setup-status", get(auth::setup_status))
+        .route("/api/system/setup", post(auth::complete_setup))
         // 1. Library: tracks / artists / albums
         .route("/api/tracks", get(library::list_tracks))
         .route("/api/tracks/random", get(library::random_track))
@@ -42,6 +45,26 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/artists/{id}", get(library::get_artist))
         .route("/api/albums", get(library::list_albums))
         .route("/api/albums/{id}", get(library::get_album))
+        // 1b. Playlists
+        .route(
+            "/api/playlists",
+            get(playlists::list_playlists).post(playlists::create_playlist),
+        )
+        .route(
+            "/api/playlists/{id}",
+            get(playlists::get_playlist)
+                .put(playlists::update_playlist)
+                .patch(playlists::update_playlist)
+                .delete(playlists::delete_playlist),
+        )
+        .route(
+            "/api/playlists/{id}/tracks",
+            post(playlists::add_playlist_tracks),
+        )
+        .route(
+            "/api/playlists/{id}/tracks/{track_id}",
+            delete(playlists::remove_playlist_track),
+        )
         // 2. Chunked upload
         .route("/api/upload/init", post(upload::upload_init))
         .route("/api/upload/upload_chunk", post(upload::upload_chunk))

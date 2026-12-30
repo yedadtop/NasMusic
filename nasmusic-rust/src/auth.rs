@@ -69,15 +69,29 @@ pub async fn token_auth_middleware(
         return next.run(req).await;
     }
 
-    // 豁免：B 站歌曲歌词查询（POST 但纯只读）、多设备同步缓冲就绪回执（只听设备无令牌也需上报就绪）
+    // 豁免：B 站歌曲歌词查询（POST 但纯只读）、多设备同步缓冲就绪回执（只听设备无令牌也需上报就绪）、一次性首次初始化接口（由 handler 自行加锁校验仅允许执行一次）
     let normalized = path.trim_end_matches('/');
-    if normalized == "/api/scraper/lyrics/bilibili" || normalized == "/api/playback/ready" {
+    if normalized == "/api/scraper/lyrics/bilibili"
+        || normalized == "/api/playback/ready"
+        || normalized == "/api/system/setup"
+    {
         return next.run(req).await;
     }
 
-    let expected = &state.config.api_token;
+    let auth = state.auth_snapshot();
+    if !auth.initialized {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "detail": "系统尚未完成首次初始化，请先设置访问令牌与音乐库路径",
+                "needs_setup": true
+            })),
+        )
+            .into_response();
+    }
+
     let provided = extract_token(&req);
-    if token_matches(expected, provided.as_deref()) {
+    if token_matches(&auth.token, provided.as_deref()) {
         return next.run(req).await;
     }
 

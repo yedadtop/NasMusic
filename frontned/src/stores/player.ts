@@ -114,10 +114,14 @@ export const usePlayerStore = defineStore('player', () => {
   // 音频恢复定位期间置 true：此时 <audio> 的 currentTime 还停在 0，
   // 直接采信会把快照里的进度写没（下次进页面又从 0 开始）
   const restoringPosition = ref(false)
+  // 异步解析新歌曲播放链接期间置 true：屏蔽旧歌曲 <audio> 残留的 timeupdate，防止进度条乱跳
+  const isLoadingStream = ref(false)
 
   const progress = computed(() => {
-    if (!duration.value) return 0
-    return (currentTime.value / duration.value) * 100
+    if (!duration.value || !Number.isFinite(duration.value) || duration.value <= 0) return 0
+    const pct = (currentTime.value / duration.value) * 100
+    if (!Number.isFinite(pct)) return 0
+    return Math.min(100, Math.max(0, pct))
   })
 
   const hasPrev = computed(() => {
@@ -527,8 +531,8 @@ export const usePlayerStore = defineStore('player', () => {
 
   /** 真实进度：优先取同步引擎，其次取 <audio>（store 的 currentTime 受节流影响略滞后） */
   function livePosition(): number {
-    // 恢复定位中 / src 尚未就绪时，<audio>.currentTime 恒为 0，不能采信
-    if (restoringPosition.value) return currentTime.value
+    // 恢复定位中 / 新曲链接解析中 / src 尚未就绪时，不能采信旧 <audio>.currentTime
+    if (restoringPosition.value || isLoadingStream.value) return currentTime.value
     const syncPos = syncAdapter?.getLivePosition?.()
     if (typeof syncPos === 'number' && isFinite(syncPos)) return syncPos
     const audio = audioElement.value
@@ -616,6 +620,11 @@ export const usePlayerStore = defineStore('player', () => {
     restoringPosition.value = v
   }
 
+  /** 异步解析新流地址期间屏蔽旧音频的 timeupdate，防止进度条突跳 */
+  function setLoadingStream(v: boolean) {
+    isLoadingStream.value = v
+  }
+
   // 变更类字段变化即写快照（去抖合并，避免一次切歌触发多次写盘）
   // isPlaying 必须在内：暂停后 currentTime 不再变化，只能靠它触发落盘
   watch(
@@ -679,6 +688,8 @@ export const usePlayerStore = defineStore('player', () => {
     persistNow,
     restoringPosition,
     setRestoringPosition,
+    isLoadingStream,
+    setLoadingStream,
     triggerLibraryRefresh,
     preloadBiliCover,
     biliCoverCache

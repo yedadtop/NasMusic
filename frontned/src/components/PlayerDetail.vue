@@ -1,5 +1,8 @@
 <template>
-  <div class="player-detail-root fixed inset-0 z-50 flex text-white selection:bg-white/20 font-sans overflow-hidden bg-gray-900">
+  <div
+    class="player-detail-root fixed inset-0 z-50 flex text-white selection:bg-white/20 font-sans overflow-hidden bg-gray-900"
+    @wheel="handleRootWheel"
+  >
     
     <!-- 动态高斯模糊背景 -->
     <div class="absolute inset-0 z-0 pointer-events-none transform-gpu translate-z-0">
@@ -9,16 +12,6 @@
       ></div>
       <div class="absolute inset-0 bg-black/55 md:bg-black/45"></div>
     </div>
-
-    <!-- 顶部 iOS 下拉指示条（点击亦可收起） -->
-    <button
-      type="button"
-      @click="$emit('close')"
-      title="收起播放详情"
-      class="absolute top-2.5 left-1/2 -translate-x-1/2 z-30 py-1.5 px-6 cursor-pointer group focus-visible:outline-none"
-    >
-      <span class="block w-10 h-1 rounded-full bg-white/30 group-hover:bg-white/55 transition-colors"></span>
-    </button>
 
     <div class="relative z-10 flex flex-col landscape:flex-row md:flex-row w-full h-full mx-auto">
       
@@ -184,6 +177,7 @@
 
     <TrackDetailModal v-model="showDetailModal" :track="player.currentTrack" />
     <EditTrackModal v-model="showEditModal" :track="player.currentTrack" @success="handleTrackUpdated" />
+    <AddToPlaylistModal v-model="showAddToPlaylistModal" :track="player.currentTrack" />
     <SourceSwitchModal
       v-model="showSourceSwitchModal"
       :sources="switchableSources"
@@ -202,6 +196,7 @@ import { Icon } from '@iconify/vue'
 import { usePlayerStore } from '../stores/player'
 import EditTrackModal from './EditTrackModal.vue'
 import TrackDetailModal from './TrackDetailModal.vue'
+import AddToPlaylistModal from './AddToPlaylistModal.vue'
 import SourceSwitchModal from './SourceSwitchModal.vue'
 import IosActionSheet from './IosActionSheet.vue'
 import AppleToast from './AppleToast.vue'
@@ -221,6 +216,7 @@ const lyricsContainer = ref(null)
 const seekBarRef = ref(null)
 const showEditModal = ref(false)
 const showDetailModal = ref(false)
+const showAddToPlaylistModal = ref(false)
 const showSourceSwitchModal = ref(false)
 const showOptionsMenu = ref(false)
 const lyricRefs = ref({})
@@ -575,6 +571,14 @@ watch(parsedLyrics, async (newLyrics) => {
   }
 })
 
+const handleRootWheel = (e) => {
+  const target = e.target
+  if (target && typeof target.closest === 'function' && target.closest('.lyrics-scroll')) {
+    return
+  }
+  e.preventDefault()
+}
+
 const handleUserInteraction = () => {
   // 用户一动手立刻中止正在进行的自动滚动动画，绝不与手指打架
   cancelScrollAnimation()
@@ -743,10 +747,17 @@ const prevTrack = async () => {
     return
   }
   if (player.prevTrack() && player.audioElement) {
+    const targetTrack = player.currentTrack
+    player.setLoadingStream(true)
+    player.audioElement.pause()
+    player.setCurrentTime(0)
     try {
-      const url = await getStreamUrl(player.currentTrack, { localFirst: player.onlineLocalFirst })
-      player.setOnlineSource(player.currentTrack?._resolvedSource || null)
+      const url = await getStreamUrl(targetTrack, { localFirst: player.onlineLocalFirst })
+      if (player.currentTrack !== targetTrack) return
+      player.setOnlineSource(targetTrack?._resolvedSource || null)
       player.audioElement.src = url
+      player.setCurrentTime(0)
+      player.setLoadingStream(false)
       if (player.isPlaying) {
         player.audioElement.play().catch(() => {})
       } else {
@@ -755,6 +766,10 @@ const prevTrack = async () => {
     } catch (error) {
       showToast('在线音源解析失败，请稍后重试')
       setTimeout(() => nextTrack(), 1500)
+    } finally {
+      if (player.currentTrack === targetTrack) {
+        player.setLoadingStream(false)
+      }
     }
   }
 }
@@ -770,10 +785,17 @@ const nextTrack = async () => {
     return
   }
   if (await player.nextTrack() && player.audioElement) {
+    const targetTrack = player.currentTrack
+    player.setLoadingStream(true)
+    player.audioElement.pause()
+    player.setCurrentTime(0)
     try {
-      const url = await getStreamUrl(player.currentTrack, { localFirst: player.onlineLocalFirst })
-      player.setOnlineSource(player.currentTrack?._resolvedSource || null)
+      const url = await getStreamUrl(targetTrack, { localFirst: player.onlineLocalFirst })
+      if (player.currentTrack !== targetTrack) return
+      player.setOnlineSource(targetTrack?._resolvedSource || null)
       player.audioElement.src = url
+      player.setCurrentTime(0)
+      player.setLoadingStream(false)
       if (player.isPlaying) {
         player.audioElement.play().catch(() => {})
       } else {
@@ -782,6 +804,10 @@ const nextTrack = async () => {
     } catch (error) {
       showToast('在线音源解析失败，请稍后重试')
       setTimeout(() => nextTrack(), 1500)
+    } finally {
+      if (player.currentTrack === targetTrack) {
+        player.setLoadingStream(false)
+      }
     }
   }
 }
@@ -892,6 +918,12 @@ const actionSheetItems = computed(() => {
 
   if (hasToken.value && t && !t.is_online && !t.is_bilibili) {
     items.push({
+      id: 'add_to_playlist',
+      label: '添加到播放列表',
+      icon: 'mdi:playlist-plus',
+      chevron: true,
+    })
+    items.push({
       id: 'edit_track',
       label: '编辑歌曲信息',
       icon: 'mdi:pencil',
@@ -924,6 +956,9 @@ const handleActionSheetSelect = (item) => {
     case 'track_detail':
       showDetailModal.value = true
       break
+    case 'add_to_playlist':
+      showAddToPlaylistModal.value = true
+      break
     case 'edit_track':
       showEditModal.value = true
       break
@@ -952,6 +987,11 @@ const coverSpinStyle = computed(() => {
 </script>
 
 <style scoped>
+.player-detail-root {
+  overscroll-behavior: none;
+  touch-action: none;
+}
+
 .player-detail-stack {
   --player-detail-width: min(360px, calc(100vw - 3rem));
   width: var(--player-detail-width);
@@ -1001,6 +1041,8 @@ const coverSpinStyle = computed(() => {
   -ms-overflow-style: none;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
 }
 .lyrics-scroll::-webkit-scrollbar {
   display: none;

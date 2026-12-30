@@ -11,6 +11,7 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AddToPlaylistModal: typeof import('./components/AddToPlaylistModal.vue')['default']
     AppleConfirmModal: typeof import('./components/AppleConfirmModal.vue')['default']
     AppleProgressModal: typeof import('./components/AppleProgressModal.vue')['default']
     AppleToast: typeof import('./components/AppleToast.vue')['default']
@@ -24,10 +25,13 @@ declare module 'vue' {
     ElSlider: typeof import('element-plus/es')['ElSlider']
     ElSwitch: typeof import('element-plus/es')['ElSwitch']
     ElTooltip: typeof import('element-plus/es')['ElTooltip']
+    FirstVisitSetupModal: typeof import('./components/FirstVisitSetupModal.vue')['default']
     IosActionSheet: typeof import('./components/IosActionSheet.vue')['default']
     OnlineSourceContent: typeof import('./components/OnlineSourceContent.vue')['default']
     PlayerDetail: typeof import('./components/PlayerDetail.vue')['default']
     PlayingBars: typeof import('./components/PlayingBars.vue')['default']
+    PlaylistCover: typeof import('./components/PlaylistCover.vue')['default']
+    PlaylistFormModal: typeof import('./components/PlaylistFormModal.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     ScraperContent: typeof import('./components/ScraperContent.vue')['default']

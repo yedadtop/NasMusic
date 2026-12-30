@@ -3,9 +3,16 @@ use crate::db::DbPool;
 use crate::routes::playback::PlaybackHub;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Instant;
 use tokio::sync::Mutex;
+
+#[derive(Clone, Debug)]
+pub struct RuntimeAuth {
+    pub initialized: bool,
+    pub token: String,
+    pub locked_by_cli: bool,
+}
 
 #[derive(Clone)]
 pub struct CacheEntry {
@@ -17,6 +24,7 @@ pub struct CacheEntry {
 pub struct AppState {
     pub config: Arc<Config>,
     pub db: DbPool,
+    pub runtime_auth: Arc<RwLock<RuntimeAuth>>,
     pub hub: Arc<PlaybackHub>,
     pub http: reqwest::Client,
     /// 无共享 Cookie 池的 HTTP 客户端（用于网易云与第三方音源，避免不同账号/源互相污染 Cookie）
@@ -32,6 +40,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(config: Config, db: DbPool) -> Self {
+        let runtime_auth = load_initial_auth(&config, &db);
         let proxy_rules = config.parsed_proxy_rules();
         // 构建 HTTP 客户端（不走系统代理，避免内网 frp 代理干扰 B 站/QQ 音乐等请求）
         let http = reqwest::Client::builder()
@@ -52,6 +61,7 @@ impl AppState {
         Self {
             config: Arc::new(config),
             db,
+            runtime_auth: Arc::new(RwLock::new(runtime_auth)),
             hub: Arc::new(PlaybackHub::new()),
             http,
             http_stateless,
@@ -95,8 +105,59 @@ impl AppState {
         );
     }
 
+    pub fn auth_snapshot(&self) -> RuntimeAuth {
+        self.runtime_auth.read().unwrap().clone()
+    }
+
     pub async fn clear_discover_cache(&self) {
         self.discover_cache.lock().await.clear();
         self.playurl_cache.lock().await.clear();
+    }
+}
+
+fn load_initial_auth(config: &Config, db: &DbPool) -> RuntimeAuth {
+    if let Some(cli_token) = &config.api_token {
+        return RuntimeAuth {
+            initialized: true,
+            token: cli_token.clone(),
+            locked_by_cli: true,
+        };
+    }
+
+    let Ok(conn) = db.get() else {
+        return RuntimeAuth {
+            initialized: false,
+            token: String::new(),
+            locked_by_cli: false,
+        };
+    };
+
+    let setup_done: Option<String> = conn
+        .query_row(
+            "SELECT value FROM scanner_systemconfig WHERE key = 'setup_completed'",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+
+    if setup_done.as_deref() == Some("1") {
+        let db_token: String = conn
+            .query_row(
+                "SELECT value FROM scanner_systemconfig WHERE key = 'api_token'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or_default();
+        return RuntimeAuth {
+            initialized: true,
+            token: db_token,
+            locked_by_cli: false,
+        };
+    }
+
+    RuntimeAuth {
+        initialized: false,
+        token: String::new(),
+        locked_by_cli: false,
     }
 }

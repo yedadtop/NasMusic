@@ -21,9 +21,9 @@ pub struct Config {
     #[arg(long, env = "NASMUSIC_WEB_DIR")]
     pub web_dir: Option<PathBuf>,
 
-    /// 写操作访问令牌（设为空字符串则关闭鉴权）
-    #[arg(long, env = "NASMUSIC_API_TOKEN", default_value = "change_me")]
-    pub api_token: String,
+    /// 写操作访问令牌（可选：显式指定时优先使用；设为 "" 关闭鉴权；不指定时由首次访问向导设置并保存到 SQLite）
+    #[arg(long, env = "NASMUSIC_API_TOKEN")]
+    pub api_token: Option<String>,
 
     /// ffmpeg 可执行文件路径（用于 B 站 m4a faststart remux）
     #[arg(long, env = "NASMUSIC_FFMPEG_BIN", default_value = "ffmpeg")]

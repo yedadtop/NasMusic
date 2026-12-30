@@ -600,6 +600,7 @@
 
     <TrackDetailModal v-model="showDetailModal" :track="activeMenuTrack" />
     <EditTrackModal v-model="showEditModal" :track="activeMenuTrack" @success="handleLocalEditSuccess" />
+    <AddToPlaylistModal v-model="showAddToPlaylistModal" :track="activeMenuTrack" />
 
     <!-- 保存/下载结果提示 -->
     <AppleToast v-model="toastVisible" :message="toastMessage" :type="toastType" />
@@ -616,6 +617,7 @@ import PlayingBars from '../components/PlayingBars.vue'
 import IosActionSheet from '../components/IosActionSheet.vue'
 import TrackDetailModal from '../components/TrackDetailModal.vue'
 import EditTrackModal from '../components/EditTrackModal.vue'
+import AddToPlaylistModal from '../components/AddToPlaylistModal.vue'
 import { useTokenExists } from '../composables/useTokenExists'
 import { usePlayerStore } from '../stores/player'
 import { trackFingerprint } from '../utils/streamUrl'
@@ -638,6 +640,7 @@ const activeMenuKind = ref('online') // 'local' | 'online' | 'bili'
 const downloadingDirect = ref(false)
 const showDetailModal = ref(false)
 const showEditModal = ref(false)
+const showAddToPlaylistModal = ref(false)
 
 const activeMenuCover = computed(() => {
   const t = activeMenuTrack.value
@@ -656,6 +659,7 @@ const actionSheetItems = computed(() => {
       { id: 'direct_download', label: '直接下载', icon: 'mdi:cloud-download' },
     ]
     if (hasToken.value) {
+      items.push({ id: 'add-to-playlist', label: '添加到播放列表', icon: 'mdi:playlist-plus', chevron: true })
       items.push({ id: 'edit', label: '编辑歌曲信息', icon: 'mdi:pencil', chevron: true })
     }
     return items
@@ -697,6 +701,8 @@ const handleActionSheetSelect = async (item) => {
   if (!track) return
   if (item.id === 'detail') {
     showDetailModal.value = true
+  } else if (item.id === 'add-to-playlist') {
+    showAddToPlaylistModal.value = true
   } else if (item.id === 'edit') {
     showEditModal.value = true
   } else if (item.id === 'save_nas') {

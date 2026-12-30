@@ -44,3 +44,16 @@ export const DEFAULT_ALBUM_COVER = svgToDataUri(
     <circle cx="100" cy="100" r="16" fill="#99a1af"/>
   </svg>`
 )
+
+export const DEFAULT_PLAYLIST_COVER = svgToDataUri(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+    <defs>
+      <linearGradient id="gpl" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#dbeafe"/>
+        <stop offset="100%" stop-color="#e5e7eb"/>
+      </linearGradient>
+    </defs>
+    <rect width="200" height="200" fill="url(#gpl)"/>
+    <path fill="#6a7282" d="M48 64h72v12H48zm0 28h72v12H48zm0 28h46v12H48zm86-56v52.4a18 18 0 1 0 12 17V76h20V64z"/>
+  </svg>`
+)

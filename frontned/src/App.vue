@@ -6,6 +6,10 @@
           <Icon icon="mdi:music-box-multiple" class="w-6 h-6" />
           <span class="sidebar-tooltip">本地音乐</span>
         </router-link>
+        <router-link to="/playlists" class="sidebar-icon group" active-class="sidebar-icon-active">
+          <Icon icon="mdi:playlist-star" class="w-6 h-6" />
+          <span class="sidebar-tooltip">播放列表</span>
+        </router-link>
         <router-link to="/artists" class="sidebar-icon group" active-class="sidebar-icon-active">
           <Icon icon="mdi:account-music" class="w-6 h-6" />
           <span class="sidebar-tooltip">艺人</span>
@@ -40,6 +44,9 @@
           <div class="flex items-center space-x-1.5 sm:space-x-3 shrink-0">
             <router-link to="/" class="mobile-nav-icon" active-class="mobile-nav-icon-active" exact-active-class="mobile-nav-icon-active">
               <Icon icon="mdi:music-box-multiple" class="w-5 h-5" />
+            </router-link>
+            <router-link to="/playlists" class="mobile-nav-icon" active-class="mobile-nav-icon-active">
+              <Icon icon="mdi:playlist-star" class="w-5 h-5" />
             </router-link>
             <router-link to="/artists" class="mobile-nav-icon" active-class="mobile-nav-icon-active">
               <Icon icon="mdi:account-music" class="w-5 h-5" />
@@ -88,7 +95,11 @@
           </div>
         </header>
 
-        <div class="flex-1 overflow-y-auto custom-scrollbar">
+        <div
+          ref="mainScrollRef"
+          class="flex-1 custom-scrollbar"
+          :class="showPlayerDetail ? 'overflow-hidden' : 'overflow-y-auto'"
+        >
           <router-view v-slot="{ Component }">
             <transition name="fade" mode="out-in">
               <keep-alive include="Search">
@@ -305,6 +316,13 @@
 
     <VolumeTooltip :visible="showVolumeTooltip" />
 
+    <!-- 系统首次初始化向导（仅在服务端尚未初始化时弹出） -->
+    <FirstVisitSetupModal
+      v-model="showFirstVisitModal"
+      :initial-music-path="initialMusicPath"
+      @completed="handleFirstVisitCompleted"
+    />
+
     <!-- 令牌失效全局提示 -->
     <Transition name="fade">
       <div
@@ -328,6 +346,12 @@
       </button>
     </Transition>
 
+    <AppleToast
+      v-model="appToastVisible"
+      :message="appToastMessage"
+      :type="appToastType"
+    />
+
     <audio 
       ref="audioRef" 
       @timeupdate="handleTimeUpdate"
@@ -340,24 +364,40 @@
 
 <script setup>
 import { ref, watch, onMounted, onUnmounted, computed, nextTick } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Icon } from '@iconify/vue'
 import PlayerDetail from './components/PlayerDetail.vue'
 import PlayingBars from './components/PlayingBars.vue'
 import VolumeTooltip from './components/VolumeTooltip.vue'
+import FirstVisitSetupModal from './components/FirstVisitSetupModal.vue'
+import AppleToast from './components/AppleToast.vue'
 import { usePlayerStore } from './stores/player'
 import { Search } from '@element-plus/icons-vue'
-import request, { getBiliImageUrl } from './api'
+import request, { getBiliImageUrl, getToken, setToken } from './api'
 import { getStreamUrl } from './utils/streamUrl'
 import { useSyncPlayback } from './composables/useSyncPlayback'
 import { useTheme } from './composables/useTheme'
+import { setAuthDisabled } from './composables/useTokenExists'
 import { DEFAULT_TRACK_COVER } from './utils/placeholderCover'
 
 const theme = useTheme()
 
 const showPlayerDetail = ref(false)
 const showQueueDrawer = ref(false)
+const mainScrollRef = ref(null)
+let savedMainScrollTop = 0
 let lastVolumeBeforeMute = 1
+
+watch(showPlayerDetail, async (open) => {
+  const el = mainScrollRef.value
+  if (!el) return
+  if (open) {
+    savedMainScrollTop = el.scrollTop
+  } else {
+    await nextTick()
+    el.scrollTop = savedMainScrollTop
+  }
+})
 
 const handleVolumeInput = (e) => {
   const val = parseFloat(e.target.value)
@@ -390,7 +430,24 @@ const isDragging = ref(false)
 const dragPercent = ref(0)
 const footerProgress = computed(() => (isDragging.value ? dragPercent.value * 100 : player.progress))
 const route = useRoute()
+const router = useRouter()
 const player = usePlayerStore()
+const pendingLocateTrackId = ref(null)
+const appToastVisible = ref(false)
+const appToastMessage = ref('')
+const appToastType = ref('info')
+
+const showAppToast = (message, type = 'info') => {
+  appToastMessage.value = message
+  appToastType.value = type
+  appToastVisible.value = true
+}
+
+const resolveLocalTrackId = (track) => {
+  if (!track || track.is_bilibili) return null
+  if (track.is_online) return track.local_track_id || null
+  return track.id ?? null
+}
 // 先恢复本地快照，再建立同步连接：后端会话为空（服务器刚重启/没人播放）时保留
 // 本地状态；后端已有 track 时，随后 SSE 推送的 state 会正常覆盖。
 // 必须在 useSyncPlayback() 之前执行，否则可能被空会话状态冲掉。
@@ -402,6 +459,60 @@ const isMobile = computed(() => windowWidth.value < 768)
 const isFullScreen = computed(() => route.meta?.fullScreen === true)
 const searchContainer = ref(null)
 let volumeTimer = null
+
+// ===== 系统首次初始化检测与本机残留令牌校验 =====
+const showFirstVisitModal = ref(false)
+const initialMusicPath = ref('')
+
+const handleFirstVisitCompleted = () => {
+  showFirstVisitModal.value = false
+}
+
+const checkFirstVisitAndToken = async () => {
+  try {
+    const statusRes = await request.get('/system/setup-status/')
+    const st = statusRes.data || {}
+
+    if (st.initialized === false) {
+      setAuthDisabled(false)
+      if (getToken()) setToken('')
+      initialMusicPath.value = st.music_path || ''
+      if (!isFullScreen.value) {
+        showFirstVisitModal.value = true
+      }
+      return
+    }
+
+    if (st.token_configured === false) {
+      setAuthDisabled(true)
+      return
+    }
+
+    setAuthDisabled(false)
+  } catch {
+    // 后端暂不可达或旧版后端无此接口时降级为原逻辑
+  }
+
+  // 若本机已保存旧令牌，启动时静默校验一次，防止残留失效令牌导致误显示写按钮并报 403
+  const saved = getToken()
+  if (saved) {
+    try {
+      await request.post(
+        '/auth/verify/',
+        {},
+        {
+          headers: { Authorization: `Bearer ${saved}` },
+          skipTokenInvalidToast: true
+        }
+      )
+    } catch (err) {
+      const status = err?.response?.status
+      if (status === 401 || status === 403) {
+        setToken('')
+      }
+    }
+  }
+}
 
 // ===== 令牌失效全局提示 =====
 const tokenToastVisible = ref(false)
@@ -439,7 +550,7 @@ watch(showSearch, async (isShowing) => {
   }
 })
 
-watch(libraryRef, (ref) => {
+watch(libraryRef, async (ref) => {
   if (ref && route.path === '/') {
     player.setLoadMoreCallback(async () => {
       await ref.loadMore()
@@ -447,6 +558,14 @@ watch(libraryRef, (ref) => {
         player.syncPlaylist(ref.tracks)
       }
     })
+    if (pendingLocateTrackId.value != null) {
+      const targetId = pendingLocateTrackId.value
+      pendingLocateTrackId.value = null
+      const found = await ref.scrollToCurrentTrack?.(targetId)
+      if (found === false) {
+        showAppToast('未在本地音乐库中找到该歌曲', 'info')
+      }
+    }
   } else {
     player.setLoadMoreCallback(null)
   }
@@ -502,6 +621,7 @@ onMounted(() => {
       player.setOnlineLocalFirst(res.data.config.local_first !== false)
     }
   }).catch(() => {})
+  checkFirstVisitAndToken()
   if (restoredSnapshot && !sync.enabled.value) restoreAudioFromSnapshot(restoredSnapshot)
 })
 
@@ -685,32 +805,52 @@ const handleSearch = () => {
 // 在线曲目解析失败时的自动降级记录（按单次播放重置）
 const failedOnlineSources = ref([])
 let onlineFallbackBusy = false
+let streamLoadSeq = 0
 
 const loadAndPlayTrack = async (track, { preferSource = '', exclude = [], seekTo = 0, shouldPlay = true } = {}) => {
   if (!audioRef.value || !track) return false
-  const streamUrl = await getStreamUrl(track, {
-    preferSource,
-    exclude,
-    localFirst: player.onlineLocalFirst,
-  })
-  if (!streamUrl) throw new Error('无效的播放链接')
-  // 若异步解析期间已经切到别的歌，放弃本次结果
-  if (player.currentTrack !== track) return false
-  player.setOnlineSource(track._resolvedSource || null)
-  audioRef.value.src = streamUrl
-  if (seekTo > 0) {
-    const onMeta = () => {
-      audioRef.value?.removeEventListener('loadedmetadata', onMeta)
-      if (audioRef.value) {
-        try { audioRef.value.currentTime = seekTo } catch {}
+  const mySeq = ++streamLoadSeq
+  // 异步解析流地址前立即暂停旧音频并屏蔽其残留 timeupdate，避免旧歌进度把新歌进度条拉长
+  player.setLoadingStream(true)
+  audioRef.value.pause()
+  if (seekTo <= 0) {
+    player.setCurrentTime(0)
+  }
+
+  try {
+    const streamUrl = await getStreamUrl(track, {
+      preferSource,
+      exclude,
+      localFirst: player.onlineLocalFirst,
+    })
+    if (!streamUrl) throw new Error('无效的播放链接')
+    // 若异步解析期间已经切到别的歌，放弃本次结果
+    if (player.currentTrack !== track || mySeq !== streamLoadSeq) return false
+    player.setOnlineSource(track._resolvedSource || null)
+    audioRef.value.src = streamUrl
+    if (seekTo > 0) {
+      const onMeta = () => {
+        audioRef.value?.removeEventListener('loadedmetadata', onMeta)
+        if (audioRef.value && mySeq === streamLoadSeq) {
+          try { audioRef.value.currentTime = seekTo } catch {}
+        }
       }
+      audioRef.value.addEventListener('loadedmetadata', onMeta)
+    } else {
+      player.setCurrentTime(0)
     }
-    audioRef.value.addEventListener('loadedmetadata', onMeta)
+    if (mySeq === streamLoadSeq) {
+      player.setLoadingStream(false)
+    }
+    if (shouldPlay) {
+      await audioRef.value.play().catch(() => {})
+    }
+    return true
+  } finally {
+    if (mySeq === streamLoadSeq) {
+      player.setLoadingStream(false)
+    }
   }
-  if (shouldPlay) {
-    await audioRef.value.play().catch(() => {})
-  }
-  return true
 }
 
 const handleSwitchOnlineSource = async (sourceId) => {
@@ -840,16 +980,18 @@ const togglePlay = () => {
 const handleTimeUpdate = () => {
   // Web Audio 同步引擎接管期间由 rAF 刷新进度，忽略原生 <audio> 的 timeupdate
   if (sync.enabled.value && sync.engineMode.value === 'webaudio') return
-  // 恢复定位完成前，<audio> 的 currentTime 还是 0（load 后尚未 seek），
-  // 采信它会把快照进度冲掉、进度条跳回开头
-  if (!audioRef.value || player.restoringPosition) return
+  // 恢复定位完成前或新曲流地址解析期间，忽略旧 <audio> 的残留 currentTime
+  if (!audioRef.value || player.restoringPosition || player.isLoadingStream) return
   player.setCurrentTime(audioRef.value.currentTime)
 }
 
 const handleLoadedMetadata = () => {
   if (sync.enabled.value && sync.engineMode.value === 'webaudio') return
   if (audioRef.value) {
-    player.setDuration(audioRef.value.duration)
+    const dur = audioRef.value.duration
+    if (Number.isFinite(dur) && dur > 0) {
+      player.setDuration(dur)
+    }
   }
 }
 
@@ -948,9 +1090,23 @@ const nextTrack = async () => {
   }
 }
 
-const scrollToCurrentTrack = () => {
-  if (libraryRef.value && route.path === '/') {
-    libraryRef.value.scrollToCurrentTrack()
+const scrollToCurrentTrack = async () => {
+  if (!player.currentTrack) return
+  const targetId = resolveLocalTrackId(player.currentTrack)
+  if (!targetId) {
+    showAppToast('当前歌曲尚未保存到本地音乐库', 'info')
+    return
+  }
+  if (route.path !== '/') {
+    pendingLocateTrackId.value = targetId
+    await router.push('/')
+    return
+  }
+  if (libraryRef.value?.scrollToCurrentTrack) {
+    const found = await libraryRef.value.scrollToCurrentTrack(targetId)
+    if (found === false) {
+      showAppToast('未在本地音乐库中找到该歌曲', 'info')
+    }
   }
 }
 

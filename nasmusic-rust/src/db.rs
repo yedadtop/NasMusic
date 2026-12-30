@@ -64,6 +64,24 @@ pub fn init_db(db_path: &Path) -> Result<DbPool> {
             CREATE INDEX IF NOT EXISTS "idx_track_artists_track" ON "library_track_artists" ("track_id");
             CREATE INDEX IF NOT EXISTS "idx_track_artists_artist" ON "library_track_artists" ("artist_id");
 
+            CREATE TABLE IF NOT EXISTS "library_playlist" (
+                "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+                "name" varchar(255) NOT NULL COLLATE NOCASE UNIQUE,
+                "description" text NOT NULL DEFAULT '',
+                "created_at" datetime NOT NULL,
+                "updated_at" datetime NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS "library_playlist_tracks" (
+                "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+                "playlist_id" bigint NOT NULL REFERENCES "library_playlist" ("id") ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+                "track_id" bigint NOT NULL REFERENCES "library_track" ("id") ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+                "position" integer NOT NULL DEFAULT 0,
+                "added_at" datetime NOT NULL,
+                UNIQUE ("playlist_id", "track_id")
+            );
+            CREATE INDEX IF NOT EXISTS "idx_playlist_tracks_playlist" ON "library_playlist_tracks" ("playlist_id", "position", "id");
+            CREATE INDEX IF NOT EXISTS "idx_playlist_tracks_track" ON "library_playlist_tracks" ("track_id");
+
             CREATE TABLE IF NOT EXISTS "scanner_scantask" (
                 "id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
                 "status" varchar(20) NOT NULL,

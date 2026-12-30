@@ -42,7 +42,7 @@ chmod +x nasmusic
 | `--db-path` | `NASMUSIC_DB_PATH` | `db.sqlite3` | SQLite 数据库路径（可直接复用旧版） |
 | `--media-dir` | `NASMUSIC_MEDIA_DIR` | `media` | 封面图等媒体目录 |
 | `--web-dir` | `NASMUSIC_WEB_DIR` | *(无，使用内置)* | 可选：外置前端静态目录，方便不重新编译热更新前端 |
-| `--api-token` | `NASMUSIC_API_TOKEN` | `change_me` | 写操作访问令牌（**部署时务必改掉**，设为空字符串则停用鉴权） |
+| `--api-token` | `NASMUSIC_API_TOKEN` | *(向导设置)* | 写操作访问令牌（显式指定优先，空字符串停用鉴权，不传则由首次初始化向导设置并持久化到 SQLite） |
 | `--ffmpeg-bin` | `NASMUSIC_FFMPEG_BIN` | `ffmpeg` | 用于 B 站 m4a `moov` 前置 remux（可选） |
 | `--proxy` | `NASMUSIC_PROXY` | *(无)* | 可选通用反向代理规则，如 `--proxy /alist=http://127.0.0.1:5244` |
 
