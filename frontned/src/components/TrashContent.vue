@@ -53,13 +53,13 @@
             <div class="text-[12px] text-[#86868b] truncate">{{ file.original_dir }}</div>
           </div>
           <div class="flex gap-2 shrink-0">
-            <el-button
-              size="small"
+            <button
+              type="button"
               @click="openRestoreConfirm(file)"
-              class="!rounded-[8px] !px-3 !py-1.5 !text-[13px] !border-[#34c759] !text-[#34c759] hover:!bg-[#34c759] hover:!text-white"
+              class="rounded-[10px] px-3.5 py-1.5 text-[13px] font-semibold bg-[#34c759]/12 text-[#34c759] hover:bg-[#34c759] hover:text-white active:scale-95 transition cursor-pointer"
             >
               恢复
-            </el-button>
+            </button>
           </div>
         </div>
       </div>

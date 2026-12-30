@@ -1,7 +1,7 @@
 <template>
   <div class="flex flex-col h-screen w-screen bg-white text-gray-800 overflow-hidden font-sans overscroll-contain">
     <div class="flex flex-1 overflow-hidden" v-show="!isFullScreen">
-      <aside class="hidden landscape:flex md:flex flex-col w-16 bg-gray-100 rounded-2xl m-2 ml-1 shrink-0 items-center py-4 gap-1">
+      <aside class="hidden landscape:flex md:flex flex-col w-[68px] bg-[#f5f5f7]/90 backdrop-blur-xl border border-black/[0.05] rounded-[20px] m-2 ml-2 shrink-0 items-center py-4 gap-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.03)]">
         <router-link to="/" class="sidebar-icon group" active-class="sidebar-icon-active" exact-active-class="sidebar-icon-active">
           <Icon icon="mdi:music-box-multiple" class="w-6 h-6" />
           <span class="sidebar-tooltip">本地音乐</span>
@@ -16,7 +16,7 @@
         </router-link>
         <router-link to="/search" class="sidebar-icon group" active-class="sidebar-icon-active">
           <Icon icon="mdi:magnify" class="w-6 h-6" />
-          <span class="sidebar-tooltip">搜索</span>
+          <span class="sidebar-tooltip">发现与搜索</span>
         </router-link>
         <router-link to="/settings" class="sidebar-icon group" active-class="sidebar-icon-active">
           <Icon icon="mdi:cog" class="w-6 h-6" />
@@ -25,29 +25,30 @@
       </aside>
 
       <main class="flex-1 flex flex-col min-w-0 bg-white relative">
-        <header class="h-14 sm:h-16 flex items-center justify-between px-4 sm:px-6 md:px-8 shrink-0 landscape:hidden md:hidden">
-          <div class="flex items-center space-x-2 sm:space-x-4 md:space-x-6 shrink-0">
+        <header class="h-14 sm:h-16 ios-sticky-bar flex items-center justify-between px-4 sm:px-6 md:px-8 shrink-0 landscape:hidden md:hidden z-20">
+          <div class="flex items-center space-x-1.5 sm:space-x-3 shrink-0">
             <router-link to="/" class="mobile-nav-icon" active-class="mobile-nav-icon-active" exact-active-class="mobile-nav-icon-active">
-              <Icon icon="mdi:music-box-multiple" class="w-6 h-6" />
+              <Icon icon="mdi:music-box-multiple" class="w-5 h-5" />
             </router-link>
             <router-link to="/artists" class="mobile-nav-icon" active-class="mobile-nav-icon-active">
-              <Icon icon="mdi:account-music" class="w-6 h-6" />
+              <Icon icon="mdi:account-music" class="w-5 h-5" />
             </router-link>
             <router-link to="/albums" class="mobile-nav-icon" active-class="mobile-nav-icon-active">
-              <Icon icon="mdi:album" class="w-6 h-6" />
+              <Icon icon="mdi:album" class="w-5 h-5" />
             </router-link>
           </div>
-          <div class="flex items-center space-x-2 sm:space-x-4">
+          <div class="flex items-center space-x-1.5 sm:space-x-3">
             <router-link 
               v-if="!showSearch"
               to="/search"
-              class="p-2 hover:bg-gray-100 rounded-lg transition shrink-0"
+              class="mobile-nav-icon shrink-0"
+              active-class="mobile-nav-icon-active"
             >
-              <Icon icon="mdi:magnify" class="w-5 h-5 text-gray-500" />
+              <Icon icon="mdi:magnify" class="w-5 h-5" />
             </router-link>
             <div v-else class="absolute right-16 sm:right-24 md:right-32 top-2 sm:top-3 z-50" ref="searchContainer">
-              <div class="bg-gray-100 rounded-full px-4 py-2 flex items-center shadow-lg">
-                <Search class="w-4 h-4 text-gray-400 mr-2" />
+              <div class="bg-[#f2f2f7] rounded-full px-4 py-2 flex items-center shadow-lg border border-black/[0.06]">
+                <Search class="w-4 h-4 text-[#86868b] mr-2" />
                 <input 
                   type="text" 
                   placeholder="搜索歌曲..." 
@@ -55,9 +56,9 @@
                   @input="handleSearch"
                   @keydown.escape="closeSearch"
                   ref="searchInput"
-                  class="bg-transparent outline-none w-40 sm:w-64 text-sm text-gray-800"
+                  class="bg-transparent outline-none w-40 sm:w-64 text-sm text-[#1d1d1f]"
                 >
-                <button @click.stop="closeSearch" class="ml-2 text-gray-400 hover:text-gray-600">
+                <button @click.stop="closeSearch" class="ml-2 text-[#86868b] hover:text-[#1d1d1f]">
                   <Icon icon="mdi:close" class="w-4 h-4" />
                 </button>
               </div>
@@ -86,7 +87,7 @@
       </transition>
     </router-view>
 
-    <footer v-show="!isFullScreen" class="h-16 sm:h-20 bg-white/80 backdrop-blur-2xl saturate-[150%] border-t border-gray-200/40 flex items-center justify-between px-4 sm:px-6 shrink-0 z-10 relative">
+    <footer v-show="!isFullScreen" class="h-16 sm:h-20 bg-white/85 backdrop-blur-2xl border-t border-black/[0.06] flex items-center justify-between px-4 sm:px-6 shrink-0 z-10 relative">
 
       <div class="flex items-center cursor-pointer group flex-1 md:flex-none md:w-1/3 min-w-0 pr-3 h-full" @click="showPlayerDetail = true">
         <div class="relative w-11 h-11 sm:w-14 sm:h-14 bg-gray-100 rounded-[10px] shadow-sm mr-3 sm:mr-4 shrink-0 overflow-hidden group-hover:shadow-md transition-shadow">
@@ -134,17 +135,17 @@
           v-if="sync.enabled.value"
           to="/settings"
           class="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-colors shrink-0"
-          :class="sync.status.value === 'connected' ? 'bg-blue-50 text-blue-600 hover:bg-blue-100' : 'bg-gray-100 text-gray-500'"
+          :class="sync.status.value === 'connected' ? 'bg-[#0071e3]/10 text-[#0071e3] hover:bg-[#0071e3]/15' : 'bg-[#f2f2f7] text-[#86868b]'"
           title="多设备同步播放状态"
         >
-          <span class="w-1.5 h-1.5 rounded-full" :class="sync.status.value === 'connected' ? 'bg-green-500' : 'bg-orange-500'"></span>
+          <span class="w-1.5 h-1.5 rounded-full" :class="sync.status.value === 'connected' ? 'bg-[#34c759]' : 'bg-[#ff9500]'"></span>
           <span>同步 · {{ sync.online.value }}台</span>
         </router-link>
 
         <!-- 桌面端音量控制 -->
         <div class="hidden lg:flex items-center gap-1.5 group/vol">
           <button
-            class="hover:text-gray-900 transition p-1.5"
+            class="hover:text-[#1d1d1f] transition p-1.5 cursor-pointer"
             @click="toggleMute"
             :title="player.volume === 0 ? '取消静音' : '静音'"
           >
@@ -162,8 +163,8 @@
         </div>
 
         <button
-          class="hover:text-gray-900 active:scale-90 transition-all p-2"
-          :class="{ 'text-blue-500': player.playMode === 'shuffle' || player.playMode === 'single' }"
+          class="hover:text-[#1d1d1f] active:scale-90 transition-all p-2 rounded-xl cursor-pointer"
+          :class="player.playMode === 'shuffle' || player.playMode === 'single' ? 'text-[#0071e3] bg-[#0071e3]/10' : ''"
           @click.stop="player.togglePlayMode()"
           title="切换播放模式"
         >
@@ -173,8 +174,8 @@
         </button>
 
         <button
-          class="hover:text-gray-900 transition p-2"
-          :class="{ 'text-blue-500': showQueueDrawer, 'opacity-30 cursor-not-allowed': player.playlist.length === 0 }"
+          class="hover:text-[#1d1d1f] transition p-2 rounded-xl cursor-pointer"
+          :class="[showQueueDrawer ? 'text-[#0071e3] bg-[#0071e3]/10' : '', player.playlist.length === 0 ? 'opacity-30 cursor-not-allowed' : '']"
           @click.stop="showQueueDrawer = !showQueueDrawer"
           title="播放队列"
         >
@@ -182,7 +183,7 @@
         </button>
 
         <button 
-          class="hover:text-gray-900 transition p-2"
+          class="hover:text-[#1d1d1f] transition p-2 rounded-xl cursor-pointer"
           :class="{ 'opacity-30 cursor-not-allowed': !player.currentTrack }"
           @click="scrollToCurrentTrack"
           title="定位当前歌曲"
@@ -215,39 +216,47 @@
     <Transition name="fade">
       <div v-if="showQueueDrawer" class="fixed inset-0 z-40" @click="showQueueDrawer = false">
         <div
-          class="absolute right-4 bottom-24 w-80 sm:w-96 max-h-[65vh] bg-white/95 backdrop-blur-2xl rounded-2xl shadow-2xl border border-gray-200/70 flex flex-col overflow-hidden"
+          class="absolute right-4 bottom-24 w-80 sm:w-96 max-h-[65vh] bg-white/95 backdrop-blur-2xl rounded-[22px] shadow-[0_24px_64px_rgba(0,0,0,0.16)] border border-black/[0.06] flex flex-col overflow-hidden"
           @click.stop
         >
-          <div class="px-4 py-3 border-b border-gray-100 flex items-center justify-between shrink-0">
+          <div class="px-4 py-3.5 border-b border-black/[0.06] flex items-center justify-between shrink-0">
             <div class="flex items-center gap-2">
-              <span class="font-semibold text-gray-900 text-sm">播放队列</span>
-              <span class="text-xs text-gray-400">{{ player.playlist.length }} 首</span>
+              <span class="font-semibold text-[#1d1d1f] text-[15px] tracking-tight">待播清单</span>
+              <span class="text-xs text-[#86868b] bg-[#f2f2f7] px-2 py-0.5 rounded-full tabular-nums">{{ player.playlist.length }} 首</span>
             </div>
-            <button @click="showQueueDrawer = false" class="text-gray-400 hover:text-gray-700 p-1">
+            <button @click="showQueueDrawer = false" class="w-7 h-7 rounded-full bg-[#f2f2f7] text-[#86868b] hover:text-[#1d1d1f] flex items-center justify-center transition cursor-pointer">
               <Icon icon="mdi:close" class="w-4 h-4" />
             </button>
           </div>
-          <div class="flex-1 overflow-y-auto custom-scrollbar divide-y divide-gray-50">
+          <div class="flex-1 overflow-y-auto custom-scrollbar p-1.5 space-y-0.5">
             <div
               v-for="(item, idx) in player.playlist"
               :key="item.id || item.bvid || idx"
               @click="playFromQueue(item, idx)"
-              class="flex items-center px-3 py-2.5 cursor-pointer hover:bg-gray-50 transition"
-              :class="{ 'bg-blue-50/70': player.currentTrack?.id === item.id }"
+              class="flex items-center px-2.5 py-2 rounded-[12px] cursor-pointer hover:bg-[#f5f5f7] transition"
+              :class="{ 'bg-[#0071e3]/[0.08]': player.currentTrack?.id === item.id }"
             >
-              <img
-                :src="item.track_cover || DEFAULT_TRACK_COVER"
-                alt=""
-                loading="lazy"
-                referrerpolicy="no-referrer"
-                @error="$event.target.src = DEFAULT_TRACK_COVER"
-                class="w-9 h-9 rounded-md object-cover bg-gray-100 mr-3 shrink-0"
-              />
+              <div class="relative w-9 h-9 rounded-[8px] overflow-hidden bg-[#f2f2f7] mr-3 shrink-0 ring-1 ring-inset ring-black/[0.05]">
+                <img
+                  :src="item.track_cover || DEFAULT_TRACK_COVER"
+                  alt=""
+                  loading="lazy"
+                  referrerpolicy="no-referrer"
+                  @error="$event.target.src = DEFAULT_TRACK_COVER"
+                  class="w-full h-full object-cover"
+                />
+                <div
+                  v-if="player.currentTrack?.id === item.id"
+                  class="absolute inset-0 bg-black/40 flex items-center justify-center text-white"
+                >
+                  <PlayingBars :playing="player.isPlaying" size="sm" />
+                </div>
+              </div>
               <div class="min-w-0 flex-1">
-                <div class="text-sm font-medium truncate" :class="player.currentTrack?.id === item.id ? 'text-blue-600' : 'text-gray-900'">
+                <div class="text-[13.5px] font-medium truncate" :class="player.currentTrack?.id === item.id ? 'text-[#0071e3] font-semibold' : 'text-[#1d1d1f]'">
                   {{ item.title }}
                 </div>
-                <div class="text-xs text-gray-500 truncate">{{ item.artist_name || item.author }}</div>
+                <div class="text-xs text-[#86868b] truncate">{{ item.artist_name || item.author }}</div>
               </div>
             </div>
           </div>
@@ -304,6 +313,7 @@ import { ref, watch, onMounted, onUnmounted, computed, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { Icon } from '@iconify/vue'
 import PlayerDetail from './components/PlayerDetail.vue'
+import PlayingBars from './components/PlayingBars.vue'
 import VolumeTooltip from './components/VolumeTooltip.vue'
 import { usePlayerStore } from './stores/player'
 import { Search } from '@element-plus/icons-vue'
@@ -947,13 +957,13 @@ watch(() => player.currentTrack, (track) => {
 }
 
 .sidebar-icon {
-  @apply w-11 h-11 flex items-center justify-center rounded-xl text-gray-500 hover:bg-gray-200 hover:text-gray-700 transition-all relative;
+  @apply w-11 h-11 flex items-center justify-center rounded-[13px] text-[#86868b] hover:bg-black/[0.05] hover:text-[#1d1d1f] transition-all relative;
 }
 .sidebar-icon-active {
-  @apply bg-blue-500 text-white hover:bg-blue-600 hover:text-white;
+  @apply bg-white text-[#0071e3] shadow-[0_2px_8px_rgba(0,0,0,0.08)] hover:bg-white hover:text-[#0071e3];
 }
 .sidebar-tooltip {
-  @apply absolute left-full ml-3 px-2 py-1 bg-gray-800 text-white text-xs rounded opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity whitespace-nowrap;
+  @apply absolute left-full ml-3 px-2.5 py-1 bg-[#1d1d1f]/90 backdrop-blur-md text-white text-xs font-medium rounded-lg opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity whitespace-nowrap z-50 shadow-lg;
 }
 
 .custom-scrollbar::-webkit-scrollbar { width: 6px; }
@@ -962,12 +972,12 @@ watch(() => player.currentTrack, (track) => {
 
 /* 基础样式适配 */
 .nav-btn { @apply p-3 rounded-xl hover:bg-gray-200 transition hover:text-black flex items-center justify-center; }
-.nav-btn.active { @apply bg-blue-600 text-white shadow-md; }
+.nav-btn.active { @apply bg-[#0071e3] text-white shadow-md; }
 .tab-link { @apply transition pb-1 border-b-2 border-transparent; }
 .tab-active { @apply text-black font-bold border-black; }
 
-.mobile-nav-icon { @apply p-2 rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-700 transition-all; }
-.mobile-nav-icon-active { @apply text-gray-700; }
+.mobile-nav-icon { @apply p-2 rounded-[11px] text-[#86868b] hover:bg-black/[0.05] hover:text-[#1d1d1f] transition-all; }
+.mobile-nav-icon-active { @apply text-[#0071e3] bg-[#0071e3]/10; }
 
 /* 页面淡入淡出动画 */
 .fade-enter-active, .fade-leave-active { transition: opacity 0.2s ease; }

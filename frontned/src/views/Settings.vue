@@ -1,43 +1,50 @@
 <template>
-  <div class="max-w-3xl mx-auto px-6 py-10 pb-32 apple-font text-[#1d1d1f]">
-    <div class="mb-8">
-      <div class="flex items-center border-b border-gray-200/60">
+  <div class="min-h-full bg-[#f5f5f7] apple-font text-[#1d1d1f]">
+  <div class="max-w-3xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-32">
+    <div class="mb-6">
+      <h1 class="text-[26px] sm:text-[30px] font-bold tracking-tight text-[#1d1d1f] mb-4">设置</h1>
+      <div class="inline-flex items-center p-1 rounded-[13px] bg-[#e8e8ed]/85 max-w-full overflow-x-auto gap-0.5">
         <button
           v-if="hasToken"
+          type="button"
           @click="activeTab = 'settings'"
-          class="pb-3 px-1 text-[17px] font-semibold border-b-2 transition-colors mr-6"
-          :class="activeTab === 'settings' ? 'border-[#0071e3] text-[#0071e3]' : 'border-transparent text-[#86868b] hover:text-[#1d1d1f]'"
+          class="px-4 py-1.5 rounded-[10px] text-[14px] font-medium whitespace-nowrap transition-all cursor-pointer"
+          :class="activeTab === 'settings' ? 'bg-white text-[#1d1d1f] font-semibold shadow-xs' : 'text-[#6e6e73] hover:text-[#1d1d1f]'"
         >
-          设置
+          通用设置
         </button>
         <button
           v-if="hasToken"
+          type="button"
           @click="activeTab = 'online'"
-          class="pb-3 px-1 text-[17px] font-semibold border-b-2 transition-colors mr-6"
-          :class="activeTab === 'online' ? 'border-[#0071e3] text-[#0071e3]' : 'border-transparent text-[#86868b] hover:text-[#1d1d1f]'"
+          class="px-4 py-1.5 rounded-[10px] text-[14px] font-medium whitespace-nowrap transition-all cursor-pointer"
+          :class="activeTab === 'online' ? 'bg-white text-[#1d1d1f] font-semibold shadow-xs' : 'text-[#6e6e73] hover:text-[#1d1d1f]'"
         >
           在线音源
         </button>
         <button
           v-if="hasToken"
+          type="button"
           @click="activeTab = 'scraper'"
-          class="pb-3 px-1 text-[17px] font-semibold border-b-2 transition-colors mr-6"
-          :class="activeTab === 'scraper' ? 'border-[#0071e3] text-[#0071e3]' : 'border-transparent text-[#86868b] hover:text-[#1d1d1f]'"
+          class="px-4 py-1.5 rounded-[10px] text-[14px] font-medium whitespace-nowrap transition-all cursor-pointer"
+          :class="activeTab === 'scraper' ? 'bg-white text-[#1d1d1f] font-semibold shadow-xs' : 'text-[#6e6e73] hover:text-[#1d1d1f]'"
         >
           刮削
         </button>
         <button
+          type="button"
           @click="activeTab = 'auth'"
-          class="pb-3 px-1 text-[17px] font-semibold border-b-2 transition-colors mr-6"
-          :class="activeTab === 'auth' ? 'border-[#0071e3] text-[#0071e3]' : 'border-transparent text-[#86868b] hover:text-[#1d1d1f]'"
+          class="px-4 py-1.5 rounded-[10px] text-[14px] font-medium whitespace-nowrap transition-all cursor-pointer"
+          :class="activeTab === 'auth' ? 'bg-white text-[#1d1d1f] font-semibold shadow-xs' : 'text-[#6e6e73] hover:text-[#1d1d1f]'"
         >
           鉴权
         </button>
         <button
           v-if="hasToken"
+          type="button"
           @click="activeTab = 'trash'"
-          class="pb-3 px-1 text-[17px] font-semibold border-b-2 transition-colors"
-          :class="activeTab === 'trash' ? 'border-[#0071e3] text-[#0071e3]' : 'border-transparent text-[#86868b] hover:text-[#1d1d1f]'"
+          class="px-4 py-1.5 rounded-[10px] text-[14px] font-medium whitespace-nowrap transition-all cursor-pointer"
+          :class="activeTab === 'trash' ? 'bg-white text-[#1d1d1f] font-semibold shadow-xs' : 'text-[#6e6e73] hover:text-[#1d1d1f]'"
         >
           回收站
         </button>
@@ -435,6 +442,7 @@
     <div v-if="hasToken" v-show="activeTab === 'scraper'" class="min-h-[600px]">
       <ScraperContent @task-started="handleTaskStarted" />
     </div>
+  </div>
   </div>
 </template>
 

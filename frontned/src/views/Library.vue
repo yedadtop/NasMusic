@@ -1,109 +1,149 @@
 <template>
-  <div class="flex-1 overflow-y-auto px-4 sm:px-6 md:px-8 pt-3 pb-6 custom-scrollbar">
-    <!-- 顶部轻量汇总与快捷操作栏 -->
-    <div v-if="totalCount > 0 || !loading" class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-2 border-b border-gray-100">
-      <div class="flex items-center gap-2.5">
-        <h2 class="text-lg sm:text-xl font-bold text-gray-900">本地音乐</h2>
-        <span class="text-xs text-gray-400 font-medium tabular-nums">{{ totalCount }} 首</span>
+  <div class="flex-1 overflow-y-auto px-4 sm:px-6 md:px-8 pb-8 custom-scrollbar">
+    <!-- 吸顶毛玻璃 iOS 大标题与快捷控制栏 -->
+    <div
+      v-if="totalCount > 0 || !loading"
+      class="ios-sticky-bar sticky top-0 z-20 -mx-4 sm:-mx-6 md:-mx-8 px-4 sm:px-6 md:px-8 py-3.5 mb-2 flex flex-wrap items-center justify-between gap-3"
+    >
+      <div class="flex items-baseline gap-2.5">
+        <h2 class="text-[22px] sm:text-[26px] font-bold tracking-tight text-[#1d1d1f]">本地音乐</h2>
+        <span class="text-xs font-medium text-[#86868b] bg-[#f2f2f7] px-2.5 py-0.5 rounded-full tabular-nums">
+          {{ totalCount }} 首
+        </span>
       </div>
-      <div class="flex items-center gap-2">
-        <button
-          @click="toggleOrdering"
-          class="flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium text-gray-600 bg-gray-100 hover:bg-gray-200 transition cursor-pointer"
-          title="切换排序方式"
-        >
-          <span>{{ ordering === '-added_at' ? '最近添加' : '按歌名' }}</span>
-        </button>
+      <div class="flex items-center gap-2.5">
+        <div class="ios-segmented">
+          <button
+            type="button"
+            @click="setOrdering('-added_at')"
+            class="ios-segmented-item"
+            :class="{ 'is-active': ordering === '-added_at' }"
+          >
+            最近添加
+          </button>
+          <button
+            type="button"
+            @click="setOrdering('title')"
+            class="ios-segmented-item"
+            :class="{ 'is-active': ordering === 'title' }"
+          >
+            按歌名
+          </button>
+        </div>
         <button
           v-if="tracks.length > 0"
+          type="button"
           @click="shufflePlayAll"
-          class="flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-medium text-white bg-[#0071e3] hover:bg-[#0062cc] transition cursor-pointer shadow-sm"
+          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] font-semibold text-white bg-[#0071e3] hover:bg-[#0062cc] active:scale-95 transition cursor-pointer shadow-xs"
         >
+          <Icon icon="mdi:shuffle-variant" class="w-4 h-4" />
           <span>随机播放</span>
         </button>
       </div>
     </div>
 
-    <div 
-      v-for="(track, index) in tracks" 
-      :key="track.id" 
-      :data-track-id="track.id"
-      class="group flex items-center justify-between py-2.5 px-2 hover:bg-gray-50 rounded-xl transition cursor-pointer border-b border-gray-50"
-      :class="{ '!bg-blue-50': highlightedTrackId === track.id }"
-      @click="playTrack(track, index)"
-    >
-      <div class="flex items-center flex-1 min-w-0">
-        <div class="w-10 h-10 sm:w-12 sm:h-12 bg-gray-100 rounded-lg mr-3 sm:mr-4 shrink-0 overflow-hidden shadow-xs">
-          <img :src="track.track_cover || DEFAULT_TRACK_COVER" alt="cover" loading="lazy" @error="$event.target.src = DEFAULT_TRACK_COVER" class="w-full h-full object-cover">
+    <!-- 骨架屏加载态 -->
+    <div v-if="loading && tracks.length === 0" class="space-y-1.5 pt-2">
+      <div v-for="n in 8" :key="n" class="flex items-center justify-between py-2.5 px-2">
+        <div class="flex items-center flex-1 min-w-0">
+          <div class="w-11 h-11 rounded-[10px] ios-skeleton mr-3.5 shrink-0"></div>
+          <div class="space-y-2 flex-1 max-w-xs">
+            <div class="h-3.5 w-2/3 rounded-md ios-skeleton"></div>
+            <div class="h-3 w-1/3 rounded-md ios-skeleton"></div>
+          </div>
         </div>
-        <div class="flex flex-col truncate min-w-0">
-          <span class="font-medium text-sm sm:text-base truncate" :class="highlightedTrackId === track.id ? 'text-blue-600' : 'text-gray-900'">{{ track.title }}</span>
-          <span class="text-xs text-gray-500 truncate mt-0.5">{{ track.artist_name }}</span>
+        <div class="w-10 h-3 rounded-md ios-skeleton"></div>
+      </div>
+    </div>
+
+    <!-- 曲目列表 -->
+    <div v-else class="space-y-0.5">
+      <div
+        v-for="(track, index) in tracks"
+        :key="track.id"
+        :data-track-id="track.id"
+        class="group flex items-center justify-between py-2 px-2.5 rounded-[13px] transition-colors cursor-pointer"
+        :class="highlightedTrackId === track.id ? 'bg-[#0071e3]/[0.07]' : 'hover:bg-[#f5f5f7]'"
+        @click="playTrack(track, index)"
+      >
+        <div class="flex items-center flex-1 min-w-0">
+          <div class="relative w-11 h-11 sm:w-12 sm:h-12 bg-[#f2f2f7] rounded-[10px] mr-3 sm:mr-3.5 shrink-0 overflow-hidden ring-1 ring-inset ring-black/[0.06]">
+            <img
+              :src="track.track_cover || DEFAULT_TRACK_COVER"
+              alt="cover"
+              loading="lazy"
+              @error="$event.target.src = DEFAULT_TRACK_COVER"
+              class="w-full h-full object-cover"
+            >
+            <div
+              v-if="highlightedTrackId === track.id"
+              class="absolute inset-0 bg-black/40 flex items-center justify-center text-white"
+            >
+              <PlayingBars :playing="player.isPlaying" size="md" />
+            </div>
+          </div>
+          <div class="flex flex-col truncate min-w-0 pr-2">
+            <span
+              class="font-medium text-[14.5px] sm:text-[15px] truncate leading-snug"
+              :class="highlightedTrackId === track.id ? 'text-[#0071e3] font-semibold' : 'text-[#1d1d1f]'"
+            >
+              {{ track.title }}
+            </span>
+            <span class="text-[12.5px] text-[#86868b] truncate mt-0.5">{{ track.artist_name }}</span>
+          </div>
         </div>
-      </div>
-      <div class="hidden sm:block landscape:block w-24 md:w-1/4 text-sm text-gray-500 truncate mx-2">{{ track.album_title || '未知专辑' }}</div>
-      <div class="hidden md:block landscape:block w-1/6 text-sm text-gray-400 truncate tabular-nums">{{ formatDate(track.added_at) }}</div>
-      <div class="hidden lg:flex landscape:flex w-20 justify-center">
-        <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wide bg-gray-100 text-gray-500">
-          {{ track.format || '-' }}
-        </span>
-      </div>
-      <div class="w-16 sm:w-20 text-sm text-gray-400 text-right pr-2 sm:pr-4 tabular-nums">{{ formatDuration(track.duration) }}</div>
-      <div class="relative">
-        <button 
-          class="w-8 h-8 flex items-center justify-center text-gray-400 hover:text-black transition"
-          @click.stop="showMoreMenu(track, $event)"
+        <div class="hidden sm:block landscape:block w-24 md:w-1/4 text-[13px] text-[#86868b] truncate mx-2">
+          {{ track.album_title || '未知专辑' }}
+        </div>
+        <div class="hidden md:block landscape:block w-1/6 text-[12.5px] text-[#86868b] truncate tabular-nums">
+          {{ formatDate(track.added_at) }}
+        </div>
+        <div class="hidden lg:flex landscape:flex w-20 justify-center">
+          <span
+            class="px-2 py-0.5 rounded-[6px] text-[10.5px] font-semibold uppercase tracking-wide"
+            :class="isLossless(track.format) ? 'bg-[#0071e3]/10 text-[#0071e3]' : 'bg-[#f2f2f7] text-[#86868b]'"
+          >
+            {{ track.format || '-' }}
+          </span>
+        </div>
+        <div class="w-14 sm:w-16 text-[13px] text-[#86868b] text-right pr-2 tabular-nums">
+          {{ formatDuration(track.duration) }}
+        </div>
+        <button
+          type="button"
+          class="w-8 h-8 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] hover:bg-black/[0.06] active:scale-90 transition cursor-pointer shrink-0"
+          @click.stop="openMoreSheet(track)"
+          title="更多操作"
         >
           <span class="more-dots"><i></i><i></i><i></i></span>
         </button>
-        <div
-          v-if="showingMoreMenu === track.id"
-          class="absolute right-0 w-44 bg-white rounded-xl shadow-xl border border-gray-100 z-20 py-1"
-          :class="index >= tracks.length - 2 && tracks.length > 3 ? 'bottom-full mb-1' : 'top-full mt-1'"
-        >
-          <button
-            class="w-full text-left px-4 py-2 text-sm hover:bg-gray-100 transition"
-            @click.stop="openTrackDetail(track)"
-          >
-            详情
-          </button>
-          <button
-            class="w-full text-left px-4 py-2 text-sm hover:bg-gray-100 transition"
-            @click.stop="downloadTrack(track)"
-          >
-            下载
-          </button>
-          <button
-            v-if="hasToken"
-            class="w-full text-left px-4 py-2 text-sm hover:bg-gray-100 transition"
-            @click.stop="handleEdit(track)"
-          >
-            编辑
-          </button>
-          <button
-            v-if="hasToken"
-            class="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-gray-100 transition"
-            @click.stop="openDeleteConfirm(track)"
-          >
-            删除
-          </button>
-        </div>
       </div>
     </div>
-    
-    <div v-if="tracks.length === 0 && !loading" class="text-center py-20 text-gray-400">
+
+    <div v-if="tracks.length === 0 && !loading" class="text-center py-20 text-[#86868b] text-sm">
       {{ searchKeyword ? '未找到匹配的歌曲' : '暂无歌曲，请先在设置中扫描音乐库' }}
     </div>
 
-    <div v-if="loading" class="flex items-center justify-center py-20">
-      <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div>
+    <div v-if="loading && tracks.length > 0" class="flex items-center justify-center py-8">
+      <div class="animate-spin rounded-full h-6 w-6 border-2 border-[#0071e3]/20 border-t-[#0071e3]"></div>
     </div>
 
     <div ref="sentinel" class="h-10"></div>
 
-    <EditTrackModal 
-      v-model="showEditModal" 
-      :track="currentTrack" 
+    <!-- iOS 统一操作弹窗 -->
+    <IosActionSheet
+      v-model="showActionSheet"
+      :title="activeMenuTrack?.title || ''"
+      :subtitle="activeMenuTrack?.artist_name || ''"
+      :cover="activeMenuTrack?.track_cover || DEFAULT_TRACK_COVER"
+      :badge="activeMenuTrack?.format ? String(activeMenuTrack.format).toUpperCase() : ''"
+      :items="trackActionItems"
+      @select="handleTrackAction"
+    />
+
+    <EditTrackModal
+      v-model="showEditModal"
+      :track="currentTrack"
       @success="handleEditSuccess"
     />
 
@@ -111,8 +151,8 @@
       v-model="showDetailModal"
       :track="detailTrack"
     />
-    
-    <AppleConfirmModal 
+
+    <AppleConfirmModal
       v-model="showConfirmModal"
       title="删除确认"
       message="可在设置页面的回收站找回删除的歌曲!"
@@ -120,8 +160,8 @@
       cancel-text="取消"
       @confirm="handleDeleteConfirm"
     />
-    
-    <AppleToast 
+
+    <AppleToast
       v-model="toastVisible"
       :message="toastMessage"
       :type="toastType"
@@ -130,11 +170,14 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue' // 新增 onUnmounted
+import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { Icon } from '@iconify/vue'
 import request, { STREAM_BASE_URL } from '../api'
 import { useTokenExists } from '../composables/useTokenExists'
 import EditTrackModal from '../components/EditTrackModal.vue'
 import TrackDetailModal from '../components/TrackDetailModal.vue'
+import IosActionSheet from '../components/IosActionSheet.vue'
+import PlayingBars from '../components/PlayingBars.vue'
 import AppleConfirmModal from '../components/AppleConfirmModal.vue'
 import AppleToast from '../components/AppleToast.vue'
 import { usePlayerStore } from '../stores/player'
@@ -159,28 +202,56 @@ const totalCount = ref(0)
 const searchKeyword = ref('')
 const allLoaded = ref(false)
 const sentinel = ref(null)
-const showingMoreMenu = ref(null)
+const showActionSheet = ref(false)
+const activeMenuTrack = ref(null)
 const showEditModal = ref(false)
 const showDetailModal = ref(false)
 const detailTrack = ref(null)
 const currentTrack = ref(null)
 
-const openTrackDetail = (track) => {
-  detailTrack.value = track
-  showDetailModal.value = true
-  showingMoreMenu.value = null
+const isLossless = (fmt) => {
+  return ['FLAC', 'WAV', 'ALAC', 'APE'].includes(String(fmt || '').toUpperCase())
 }
+
+const trackActionItems = computed(() => {
+  const items = [
+    { id: 'detail', label: '歌曲详情', icon: 'mdi:information-outline', chevron: true },
+    { id: 'download', label: '下载到本地', icon: 'mdi:cloud-download' },
+  ]
+  if (hasToken.value) {
+    items.push({ id: 'edit', label: '编辑歌曲信息', icon: 'mdi:pencil', chevron: true })
+    items.push({ id: 'delete', label: '删除歌曲', icon: 'mdi:trash-can', danger: true })
+  }
+  return items
+})
+
+const openMoreSheet = (track) => {
+  activeMenuTrack.value = track
+  showActionSheet.value = true
+}
+
+const handleTrackAction = (item) => {
+  const track = activeMenuTrack.value
+  if (!track) return
+  if (item.id === 'detail') {
+    detailTrack.value = track
+    showDetailModal.value = true
+  } else if (item.id === 'download') {
+    downloadTrack(track)
+  } else if (item.id === 'edit') {
+    currentTrack.value = track
+    showEditModal.value = true
+  } else if (item.id === 'delete') {
+    openDeleteConfirm(track)
+  }
+}
+
 const showConfirmModal = ref(false)
 const toastVisible = ref(false)
 const toastMessage = ref('')
 const toastType = ref('success')
 let observer = null
-
-// 新增：用于存放重试的定时器
 let retryTimer = null
-let clickHandler = null
-
-const totalPages = computed(() => Math.ceil(totalCount.value / size.value))
 
 const fetchTracks = async () => {
   if (retryTimer) {
@@ -189,11 +260,11 @@ const fetchTracks = async () => {
   }
 
   if (loading.value) return
-  
+
   if (page.value === 1) {
     tracks.value = []
   }
-  
+
   loading.value = true
   try {
     const params = {
@@ -206,13 +277,13 @@ const fetchTracks = async () => {
     }
     const res = await request.get('/tracks/', { params })
     const results = res.data.results || []
-    
+
     if (page.value > 1) {
       tracks.value = [...tracks.value, ...results]
     } else {
       tracks.value = results
     }
-    
+
     totalCount.value = res.data.count || 0
     if (results.length < size.value || !res.data.next) {
       allLoaded.value = true
@@ -222,16 +293,12 @@ const fetchTracks = async () => {
     if (page.value === 1) {
       tracks.value = []
       totalCount.value = 0
-      
-      // page为1时，后端不通则每1秒重试一次
       retryTimer = setTimeout(() => {
         fetchTracks()
       }, 2000)
     } else {
-      // 核心修复：如果是加载更多时（page > 1）遇到 502，必须把页码退回去
       page.value--
-      // 为了防止无限循环报错，临时设为 allLoaded，阻止继续触发滚动请求
-      allLoaded.value = true 
+      allLoaded.value = true
       showToast('网络连接异常，请稍后再试', 'error')
     }
   } finally {
@@ -239,14 +306,7 @@ const fetchTracks = async () => {
   }
 }
 
-const changePage = (newPage) => {
-  page.value = newPage
-  fetchTracks()
-}
-
 const loadMore = () => {
-  // 核心修复：增加 tracks.value.length > 0 判断
-  // 只有在已经成功拿到第一页数据的情况下，滚动到底部才允许加载下一页
   if (!allLoaded.value && !loading.value && tracks.value.length > 0) {
     page.value++
     fetchTracks()
@@ -258,8 +318,9 @@ const playTrack = (track, index) => {
   emit('play', { track, index, tracks: tracks.value })
 }
 
-const toggleOrdering = () => {
-  ordering.value = ordering.value === '-added_at' ? 'title' : '-added_at'
+const setOrdering = (nextOrdering) => {
+  if (ordering.value === nextOrdering) return
+  ordering.value = nextOrdering
   page.value = 1
   allLoaded.value = false
   fetchTracks()
@@ -308,10 +369,6 @@ watch(loading, (isLoading) => {
 
 onMounted(() => {
   fetchTracks()
-  clickHandler = () => {
-    showingMoreMenu.value = null
-  }
-  document.addEventListener('click', clickHandler)
 })
 
 onUnmounted(() => {
@@ -322,26 +379,9 @@ onUnmounted(() => {
     observer.disconnect()
     observer = null
   }
-  if (clickHandler) {
-    document.removeEventListener('click', clickHandler)
-    clickHandler = null
-  }
 })
 
-const showMoreMenu = (track, event) => {
-  event.stopPropagation()
-  showingMoreMenu.value = showingMoreMenu.value === track.id ? null : track.id
-}
-
-const handleEdit = (track) => {
-  showingMoreMenu.value = null
-  currentTrack.value = track
-  showEditModal.value = true
-}
-
-// 下载歌曲文件到本地设备（后端返回 Content-Disposition: attachment，浏览器自动下载）
 const downloadTrack = (track) => {
-  showingMoreMenu.value = null
   const a = document.createElement('a')
   a.href = `${STREAM_BASE_URL}/stream/${track.id}/download/`
   document.body.appendChild(a)
@@ -353,7 +393,6 @@ const downloadTrack = (track) => {
 const trackToDelete = ref(null)
 
 const openDeleteConfirm = (track) => {
-  showingMoreMenu.value = null
   trackToDelete.value = track
   showConfirmModal.value = true
 }
@@ -364,16 +403,16 @@ const handleDeleteConfirm = async () => {
 
   const deletedTrack = trackToDelete.value
   const deletedIndex = tracks.value.findIndex(t => t.id === deletedTrack.id)
-  
+
   if (deletedIndex !== -1) {
     tracks.value.splice(deletedIndex, 1)
     totalCount.value = Math.max(0, totalCount.value - 1)
   }
-  
+
   if (player.currentTrack && player.currentTrack.id === deletedTrack.id) {
     player.stop()
   }
-  
+
   try {
     await request.delete(`/tracks/${deletedTrack.id}/`)
     showToast('删除成功', 'success')
@@ -414,9 +453,9 @@ const scrollToCurrentTrack = async () => {
   const trackElement = document.querySelector(`[data-track-id="${player.currentTrack.id}"]`)
   if (trackElement) {
     trackElement.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    trackElement.classList.add('bg-blue-50')
+    trackElement.classList.add('bg-[#0071e3]/12')
     setTimeout(() => {
-      trackElement.classList.remove('bg-blue-50')
+      trackElement.classList.remove('bg-[#0071e3]/12')
     }, 1500)
   }
 }
@@ -425,34 +464,22 @@ defineExpose({ fetchTracks, searchKeyword, scrollToCurrentTrack, tracks, allLoad
 </script>
 
 <style scoped>
-/* 更多操作按钮的三个点：用 CSS 绘制，避免依赖字体字形宽度
-   （原先用 "•••" 字符，在 Android 平板上字体字宽偏大，间距被拉开） */
 .more-dots {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 2.5px;
   line-height: 0;
 }
 .more-dots i {
   display: block;
-  width: 4px;
-  height: 4px;
+  width: 3.5px;
+  height: 3.5px;
   border-radius: 50%;
   background-color: currentColor;
 }
 
-.custom-scrollbar::-webkit-scrollbar {
-  width: 6px;
-}
-.custom-scrollbar::-webkit-scrollbar-track {
-  background: transparent;
-}
-.custom-scrollbar::-webkit-scrollbar-thumb {
-  background-color: rgba(0, 0, 0, 0.1);
-  border-radius: 20px;
-}
-.custom-scrollbar {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(0, 0, 0, 0.1) transparent;
-}
+.custom-scrollbar::-webkit-scrollbar { width: 6px; }
+.custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+.custom-scrollbar::-webkit-scrollbar-thumb { background-color: rgba(0, 0, 0, 0.1); border-radius: 20px; }
+.custom-scrollbar { scrollbar-width: thin; scrollbar-color: rgba(0, 0, 0, 0.1) transparent; }
 </style>

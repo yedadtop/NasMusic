@@ -1,24 +1,42 @@
 <template>
-  <div class="flex-1 overflow-y-auto px-4 sm:px-6 md:px-8 pb-4 custom-scrollbar">
-    <div class="flex items-center justify-between gap-3 py-4">
-      <div class="flex items-center gap-2.5">
-        <h2 class="text-xl font-bold text-gray-900">专辑</h2>
-        <span v-if="totalCount > 0" class="text-xs text-gray-400 font-medium tabular-nums">{{ totalCount }} 张</span>
+  <div class="flex-1 overflow-y-auto px-4 sm:px-6 md:px-8 pb-8 custom-scrollbar">
+    <!-- 吸顶毛玻璃大标题 + iOS 搜索框 -->
+    <div class="ios-sticky-bar sticky top-0 z-20 -mx-4 sm:-mx-6 md:-mx-8 px-4 sm:px-6 md:px-8 py-3.5 mb-4 flex items-center justify-between gap-3">
+      <div class="flex items-baseline gap-2.5">
+        <h2 class="text-[22px] sm:text-[26px] font-bold tracking-tight text-[#1d1d1f]">专辑</h2>
+        <span v-if="totalCount > 0" class="text-xs font-medium text-[#86868b] bg-[#f2f2f7] px-2.5 py-0.5 rounded-full tabular-nums">
+          {{ totalCount }} 张
+        </span>
       </div>
-      <input
-        v-model="filterKeyword"
-        @input="handleFilter"
-        type="text"
-        placeholder="筛选专辑..."
-        class="w-36 sm:w-52 px-3 py-1.5 text-sm bg-gray-100 rounded-full outline-none focus:bg-gray-200/70 transition text-gray-800 placeholder-gray-400"
-      />
+      <div class="ios-search-field w-40 sm:w-56">
+        <Icon icon="mdi:magnify" class="w-4 h-4 text-[#86868b] mr-2 shrink-0" />
+        <input
+          v-model="filterKeyword"
+          @input="handleFilter"
+          type="text"
+          placeholder="筛选专辑"
+          class="bg-transparent outline-none flex-1 min-w-0 text-[13.5px] text-[#1d1d1f] placeholder-[#86868b]"
+        />
+        <button
+          v-if="filterKeyword"
+          type="button"
+          @click="clearFilter"
+          class="text-[#86868b] hover:text-[#1d1d1f] ml-1 cursor-pointer shrink-0"
+        >
+          <Icon icon="mdi:close-circle" class="w-4 h-4" />
+        </button>
+      </div>
     </div>
 
-    <div v-if="loading && albums.length === 0" class="flex items-center justify-center py-20">
-      <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900"></div>
+    <div v-if="loading && albums.length === 0" class="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-4 sm:gap-5 pt-2">
+      <div v-for="n in 12" :key="n">
+        <div class="w-full aspect-square rounded-[14px] ios-skeleton"></div>
+        <div class="h-3.5 w-3/4 rounded-md ios-skeleton mt-2.5"></div>
+        <div class="h-3 w-1/2 rounded-md ios-skeleton mt-1.5"></div>
+      </div>
     </div>
 
-    <div v-else-if="albums.length === 0" class="text-center py-20 text-gray-400">
+    <div v-else-if="albums.length === 0" class="text-center py-20 text-[#86868b] text-sm">
       {{ filterKeyword ? '未找到匹配的专辑' : '暂无专辑' }}
     </div>
 
@@ -29,7 +47,7 @@
         class="group cursor-pointer"
         @click="selectAlbum(album)"
       >
-        <div class="relative aspect-square rounded-xl overflow-hidden shadow-md group-hover:shadow-xl transition-all duration-300 bg-gray-100">
+        <div class="relative aspect-square rounded-[14px] overflow-hidden shadow-[0_6px_18px_rgba(0,0,0,0.08)] group-hover:shadow-[0_14px_30px_rgba(0,0,0,0.14)] ring-1 ring-inset ring-black/[0.06] transition-all duration-300 bg-[#f2f2f7]">
           <img
             :src="getCoverUrl(album)"
             :alt="album.title"
@@ -38,30 +56,31 @@
             class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 lazy-image"
             @load="onImageLoad"
           >
-          <div class="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition-colors duration-300"></div>
-          <div class="absolute inset-0 flex items-center justify-center">
-            <button
-              @click.stop="playAlbum(album)"
-              title="播放整张专辑"
-              class="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#0071e3]/95 hover:bg-[#0071e3] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all duration-200 shadow-lg cursor-pointer"
-            >
-              <svg class="w-6 h-6 sm:w-7 sm:h-7 text-white ml-0.5" fill="currentColor" viewBox="0 0 24 24">
-                <path d="M8 5v14l11-7z"/>
-              </svg>
-            </button>
-          </div>
+          <!-- 右下角克制毛玻璃播放按钮 -->
+          <button
+            type="button"
+            @click.stop="playAlbum(album)"
+            title="播放整张专辑"
+            class="absolute right-2.5 bottom-2.5 w-9 h-9 rounded-full bg-white/90 hover:bg-white text-[#0071e3] backdrop-blur-md flex items-center justify-center opacity-0 group-hover:opacity-100 active:scale-90 transition-all duration-200 shadow-lg cursor-pointer"
+          >
+            <Icon icon="mdi:play" class="w-5 h-5 ml-0.5" />
+          </button>
         </div>
-        <div class="mt-2">
-          <div class="font-semibold text-sm text-gray-900 group-hover:text-[#0071e3] transition-colors truncate">{{ album.title }}</div>
-          <div class="text-xs text-gray-500 mt-0.5 truncate">{{ album.artist_name }} · {{ album.track_count }} 首歌曲</div>
+        <div class="mt-2.5">
+          <div class="font-semibold text-[13.5px] sm:text-sm text-[#1d1d1f] group-hover:text-[#0071e3] transition-colors truncate">
+            {{ album.title }}
+          </div>
+          <div class="text-xs text-[#86868b] mt-0.5 truncate tabular-nums">
+            {{ album.artist_name }} · {{ album.track_count }} 首
+          </div>
         </div>
       </div>
     </div>
 
     <div ref="sentinel" class="h-10" v-if="hasMore"></div>
 
-    <div v-if="loading && albums.length > 0" class="flex items-center justify-center py-4">
-      <div class="animate-spin rounded-full h-6 w-6 border-b-2 border-gray-900 dark:border-white"></div>
+    <div v-if="loading && albums.length > 0" class="flex items-center justify-center py-6">
+      <div class="animate-spin rounded-full h-6 w-6 border-2 border-[#0071e3]/20 border-t-[#0071e3]"></div>
     </div>
   </div>
 </template>
@@ -69,6 +88,7 @@
 <script setup>
 import { ref, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { Icon } from '@iconify/vue'
 import request from '../api'
 import { DEFAULT_ALBUM_COVER } from '../utils/placeholderCover'
 
@@ -116,6 +136,12 @@ const handleFilter = () => {
   }, 250)
 }
 
+const clearFilter = () => {
+  filterKeyword.value = ''
+  page.value = 1
+  fetchAlbums()
+}
+
 const playAlbum = async (album) => {
   if (Array.isArray(album.tracks) && album.tracks.length > 0) {
     emit('play', { track: album.tracks[0], index: 0, tracks: album.tracks })
@@ -152,12 +178,7 @@ const setupObserver = () => {
   observer.observe(sentinel.value)
 }
 
-const getCoverUrl = (album) => {
-  if (album.cover) {
-    return album.cover
-  }
-  return DEFAULT_ALBUM_COVER
-}
+const getCoverUrl = (album) => album.cover || DEFAULT_ALBUM_COVER
 
 const onImageLoad = (event) => {
   event.target.classList.add('loaded')
@@ -169,9 +190,7 @@ onMounted(() => {
 })
 
 watch(sentinel, (newVal) => {
-  if (newVal) {
-    setupObserver()
-  }
+  if (newVal) setupObserver()
 })
 
 onUnmounted(() => {
@@ -187,6 +206,6 @@ onUnmounted(() => {
 .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
 .custom-scrollbar::-webkit-scrollbar-thumb { background-color: rgba(0, 0, 0, 0.1); border-radius: 20px; }
 .custom-scrollbar { scrollbar-width: thin; scrollbar-color: rgba(0, 0, 0, 0.1) transparent; }
-.lazy-image { opacity: 0; transition: opacity 0.4s ease-in-out; }
+.lazy-image { opacity: 0; transition: opacity 0.35s ease-in-out; }
 .lazy-image.loaded { opacity: 1; }
 </style>

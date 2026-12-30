@@ -64,19 +64,21 @@
         之前保存的网易云 Cookie 已失效，请重新扫码或粘贴最新 Cookie。
       </div>
 
-      <!-- 登录方式切换 -->
-      <div class="flex items-center gap-2 mb-4">
+      <!-- 登录方式切换（iOS 分段控制器） -->
+      <div class="ios-segmented mb-4">
         <button
+          type="button"
           @click="loginMode = 'qr'"
-          class="px-3.5 py-1.5 rounded-full text-[13px] font-medium transition cursor-pointer"
-          :class="loginMode === 'qr' ? 'bg-[#0071e3] text-white' : 'bg-[#f5f5f7] text-[#4a5565] hover:bg-gray-200'"
+          class="ios-segmented-item"
+          :class="{ 'is-active': loginMode === 'qr' }"
         >
           扫码登录
         </button>
         <button
+          type="button"
           @click="loginMode = 'cookie'"
-          class="px-3.5 py-1.5 rounded-full text-[13px] font-medium transition cursor-pointer"
-          :class="loginMode === 'cookie' ? 'bg-[#0071e3] text-white' : 'bg-[#f5f5f7] text-[#4a5565] hover:bg-gray-200'"
+          class="ios-segmented-item"
+          :class="{ 'is-active': loginMode === 'cookie' }"
         >
           手动填 Cookie
         </button>
