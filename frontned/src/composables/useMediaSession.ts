@@ -14,28 +14,28 @@ export interface MediaSessionHandlers {
   onStop?: () => void
 }
 
-function buildArtwork(track: any): MediaImage[] {
+function buildArtwork(track: any, biliBlobUrl?: string): MediaImage[] {
   const fallback = `${window.location.origin}/icon-512.png`
   const raw = track?.track_cover
+
+  // 关键：当歌曲有真实封面时，切勿把 512x512 占位图标放进同一个 artwork 数组！
+  // Chrome Android 在高分屏上会按尺寸打分，512x512 会压过 300x300 的真实封面导致锁屏只显示应用图标。
   if (!raw || typeof raw !== 'string' || raw.startsWith('data:image/svg')) {
     return [{ src: fallback, sizes: '512x512', type: 'image/png' }]
   }
+
   if (track.is_bilibili) {
-    return [
-      { src: getBiliImageUrl(raw, 'large'), sizes: '400x400', type: 'image/webp' },
-      { src: fallback, sizes: '512x512', type: 'image/png' }
-    ]
+    // B 站封面有 Referer 防盗链，优先使用前端 no-referrer 预加载好的 blob URL
+    const src = biliBlobUrl || getBiliImageUrl(raw, 'large')
+    return [{ src }]
   }
+
   if (track.is_online) {
-    return [
-      { src: getNeteaseImageUrl(raw, 500), sizes: '500x500', type: 'image/jpeg' },
-      { src: fallback, sizes: '512x512', type: 'image/png' }
-    ]
+    return [{ src: getNeteaseImageUrl(raw, 500) }]
   }
-  return [
-    { src: raw, sizes: '300x300', type: 'image/jpeg' },
-    { src: fallback, sizes: '512x512', type: 'image/png' }
-  ]
+
+  // 本地曲库封面：省略写死的 sizes/type，让浏览器自动识别真实尺寸与格式
+  return [{ src: raw }]
 }
 
 export function useMediaSession(handlers: MediaSessionHandlers) {
@@ -46,6 +46,7 @@ export function useMediaSession(handlers: MediaSessionHandlers) {
   const player = usePlayerStore()
   const ms = navigator.mediaSession
   let lastPosSyncAt = 0
+  let boundAudioEl: HTMLAudioElement | null = null
 
   const safeSetAction = (action: MediaSessionAction, fn: MediaSessionActionHandler | null) => {
     try {
@@ -73,6 +74,30 @@ export function useMediaSession(handlers: MediaSessionHandlers) {
     } catch {
       // 某些内核在切歌瞬间可能拒绝 positionState，忽略即可
     }
+  }
+
+  const applyMetadata = (biliBlobUrl?: string) => {
+    const t = player.currentTrack as any
+    if (!t) {
+      ms.metadata = null
+      ms.playbackState = 'none'
+      return
+    }
+    const cachedBili = t.is_bilibili ? (biliBlobUrl || player.biliCoverCache.get(t.bvid)) : undefined
+    if (typeof MediaMetadata !== 'undefined') {
+      try {
+        ms.metadata = new MediaMetadata({
+          title: t.title || '未知歌曲',
+          artist: t.artist_name || t.author || '未知歌手',
+          album: t.album_title || 'NasMusic',
+          artwork: buildArtwork(t, cachedBili)
+        })
+      } catch {
+        // 忽略个别内核构造异常
+      }
+    }
+    ms.playbackState = player.isPlaying ? 'playing' : 'paused'
+    syncPositionState(true)
   }
 
   // 注册系统级媒体控制回调
@@ -103,6 +128,25 @@ export function useMediaSession(handlers: MediaSessionHandlers) {
     syncPositionState(true)
   })
 
+  // 当 <audio> 真正进入 playing 时再同步一次 metadata，避免 iOS Safari / Android Chrome 启动播放瞬间重置元信息
+  const onAudioPlaying = () => {
+    applyMetadata()
+  }
+
+  watch(
+    () => player.audioElement,
+    (el) => {
+      if (boundAudioEl) {
+        boundAudioEl.removeEventListener('playing', onAudioPlaying)
+      }
+      boundAudioEl = el
+      if (boundAudioEl) {
+        boundAudioEl.addEventListener('playing', onAudioPlaying)
+      }
+    },
+    { immediate: true }
+  )
+
   // 同步当前歌曲元信息（歌名、歌手、专辑、封面）
   watch(
     () => {
@@ -110,26 +154,18 @@ export function useMediaSession(handlers: MediaSessionHandlers) {
       return t ? `${t.id}|${t.title}|${t.artist_name}|${t.album_title}|${t.track_cover}` : ''
     },
     () => {
+      applyMetadata()
       const t = player.currentTrack as any
-      if (!t) {
-        ms.metadata = null
-        ms.playbackState = 'none'
-        return
+      // B 站歌曲封面异步预加载为本地 blob 后再刷新一次锁屏封面，绕开防盗链
+      if (t?.is_bilibili && t.track_cover && t.bvid && !player.biliCoverCache.has(t.bvid)) {
+        const expectedBvid = t.bvid
+        player.preloadBiliCover(getBiliImageUrl(t.track_cover, 'large'), t.bvid).then((blobUrl) => {
+          const cur = player.currentTrack as any
+          if (cur?.is_bilibili && cur.bvid === expectedBvid) {
+            applyMetadata(blobUrl)
+          }
+        })
       }
-      if (typeof MediaMetadata !== 'undefined') {
-        try {
-          ms.metadata = new MediaMetadata({
-            title: t.title || '未知歌曲',
-            artist: t.artist_name || t.author || '未知歌手',
-            album: t.album_title || 'NasMusic',
-            artwork: buildArtwork(t)
-          })
-        } catch {
-          // 忽略个别内核构造异常
-        }
-      }
-      ms.playbackState = player.isPlaying ? 'playing' : 'paused'
-      syncPositionState(true)
     },
     { immediate: true }
   )
@@ -154,6 +190,10 @@ export function useMediaSession(handlers: MediaSessionHandlers) {
   )
 
   onUnmounted(() => {
+    if (boundAudioEl) {
+      boundAudioEl.removeEventListener('playing', onAudioPlaying)
+      boundAudioEl = null
+    }
     const actions: MediaSessionAction[] = [
       'play',
       'pause',

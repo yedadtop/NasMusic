@@ -1,5 +1,5 @@
 <template>
-  <div class="app-shell flex flex-col h-screen w-screen bg-white text-gray-800 overflow-hidden font-sans overscroll-contain">
+  <div class="app-shell fixed inset-0 flex flex-col bg-white text-gray-800 overflow-hidden font-sans overscroll-contain">
     <div class="flex flex-1 overflow-hidden" v-show="!isFullScreen">
       <aside class="app-sidebar hidden landscape:flex md:flex flex-col w-[68px] bg-[#f5f5f7]/90 backdrop-blur-xl border border-black/[0.05] rounded-[20px] m-2 ml-2 shrink-0 items-center py-4 gap-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.03)]">
         <router-link to="/" class="sidebar-icon group" active-class="sidebar-icon-active" exact-active-class="sidebar-icon-active">
@@ -117,7 +117,7 @@
       </transition>
     </router-view>
 
-    <footer v-show="!isFullScreen" class="app-footer h-16 sm:h-20 bg-white/85 backdrop-blur-2xl border-t border-black/[0.06] flex items-center justify-between px-4 sm:px-6 shrink-0 z-10 relative">
+    <footer v-show="!isFullScreen" class="app-footer bg-white/85 backdrop-blur-2xl border-t border-black/[0.06] flex items-center justify-between px-4 sm:px-6 shrink-0 z-10 relative">
 
       <div class="flex items-center cursor-pointer group flex-1 md:flex-none md:w-1/3 min-w-0 pr-3 h-full" @click="showPlayerDetail = true">
         <div class="relative w-11 h-11 sm:w-14 sm:h-14 bg-gray-100 rounded-[10px] shadow-sm mr-3 sm:mr-4 shrink-0 overflow-hidden group-hover:shadow-md transition-shadow">
@@ -1167,6 +1167,17 @@ watch(() => player.currentTrack, (track) => {
 
 .overscroll-contain {
   overscroll-behavior: contain;
+}
+
+/* 底部迷你播放条：适配移动端底部手势条安全区，配合 fixed inset-0 杜绝 Chrome 地址栏截断 */
+.app-footer {
+  height: calc(4rem + env(safe-area-inset-bottom, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+@media (min-width: 640px) {
+  .app-footer {
+    height: calc(5rem + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 .sidebar-icon {

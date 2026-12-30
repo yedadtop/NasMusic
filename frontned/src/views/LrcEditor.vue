@@ -1,5 +1,5 @@
 <template>
-  <div class="lrc-editor-root h-screen w-full flex flex-col bg-[#f5f5f7] overflow-hidden font-sans">
+  <div class="lrc-editor-root fixed inset-0 flex flex-col bg-[#f5f5f7] overflow-hidden font-sans">
     <!-- iOS 毛玻璃顶栏 -->
     <header class="ios-sticky-bar h-14 md:h-16 flex items-center justify-between px-3 md:px-6 shrink-0 z-20 gap-2">
       <div class="flex items-center flex-1 min-w-0 gap-2.5">
