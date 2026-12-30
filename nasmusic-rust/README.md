@@ -7,10 +7,8 @@
 
 ## 核心特性
 
-- **真正单文件运行**：内置 Vue 3 前端静态资源（`rust-embed`）与 SQLite 引擎，直接提供 SPA 路由回落、`/media/` 封面、`/stream/` 原生 Range 流媒体与下载、`/api/` 全部接口。
-- **100% 兼容旧客户端与数据**：
-  - Web 前端与原生 Android TV 客户端**无需任何修改**。
-  - 直接兼容原 Django 的 `db.sqlite3` 表结构与 `media/` 目录，拷过来即可无缝热迁移。
+- **单文件部署**：内置 Vue 3 前端静态资源（`rust-embed`）与 SQLite 引擎，直接提供 SPA 路由回落、`/media/` 封面、`/stream/` 原生 Range 流媒体与下载、`/api/` 全部接口。
+- **开箱即用与自动维护**：内置首次启动初始化向导（网页直接设置访问令牌与音乐库路径）、SQLite `VACUUM INTO` 每日自动热备与回收站过期自动清理。
 - **原生低延迟派对模式**：基于 Tokio 异步任务 + SSE（自动跳过 Gzip 缓冲），内存占用仅 15~30MB。
 - **纯 Rust 全格式音频标签读写**：基于 `lofty`，支持 MP3 (ID3)、FLAC、M4A/MP4、OGG/Opus 的文本标签、内嵌歌词与封面读写。
 - **纯 Rust 发现推荐与多平台音源引擎**：内建网易云 EAPI（支持扫码/Cookie 登录、发现页推荐、精准搜索与双语歌词）以及波点/酷我/酷狗/咪咕/GD 聚合/B 站多源自动降级、安全 Range 流代理、一键规范入库与 B 站关键词/时长过滤。
@@ -49,26 +47,25 @@ chmod +x nasmusic
 
 ---
 
-## 迁移原 Python 数据
+## systemd 部署示例
 
-1. 把原 `backend/db.sqlite3` 和 `backend/media/` 复制到 Linux 服务器的 `/opt/nasmusic/` 目录。
-2. 把编译好的 Linux x64 `nasmusic` 二进制放到 `/opt/nasmusic/nasmusic`。
-3. 如使用 systemd 开机自启，参考本目录下的 `nasmusic.service`：
+1. 将编译好的 Linux x64 `nasmusic` 二进制放到 `/opt/nasmusic/nasmusic`。
+2. 如使用 systemd 开机自启，参考本目录下的 `nasmusic.service`：
    ```bash
    sudo cp nasmusic.service /etc/systemd/system/
    sudo systemctl daemon-reload
    sudo systemctl enable --now nasmusic
    ```
-4. 浏览器直接打开 `http://<服务器IP>:8000` 即可，无需 Nginx！
+3. 浏览器直接打开 `http://<服务器IP>:8000` 完成首次初始化（设置访问令牌与音乐库路径）即可使用！
 
 ---
 
 ## 编译指南
 
-### 1. Windows 本地编译与测试
+### 1. 本地开发运行
 ```powershell
 cd nasmusic-rust
-cargo run -- --db-path ..\backend\db.sqlite3 --media-dir ..\backend\media
+cargo run
 ```
 
 ### 2. 在 Windows 上一键交叉编译 Linux x86_64 静态二进制

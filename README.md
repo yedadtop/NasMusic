@@ -107,11 +107,11 @@ Linux 原生编译运行 `nasmusic-rust/build.sh`。产物输出至 `nasmusic-ru
 
 ```
 NasMusic/
-├── nasmusic-rust/    # Rust 后端（主推）
+├── nasmusic-rust/    # Rust 后端（核心服务）
 ├── frontned/         # Vue 3 + Vite + Tailwind CSS 前端
 ├── nasmusic-tv/      # Android TV 原生客户端
-├── backend/          # 旧版 Django 后端（归档参考）
 ├── screenshot/       # 项目截图
+├── LICENSE           # MIT 许可证
 └── 接口.txt           # REST API 文档
 ```
 
