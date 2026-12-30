@@ -1,5 +1,5 @@
 <template>
-  <div class="fixed inset-0 z-50 flex text-white selection:bg-white/20 font-sans overflow-hidden bg-gray-900">
+  <div class="player-detail-root fixed inset-0 z-50 flex text-white selection:bg-white/20 font-sans overflow-hidden bg-gray-900">
     
     <!-- 动态高斯模糊背景 -->
     <div class="absolute inset-0 z-0 pointer-events-none transform-gpu translate-z-0">
@@ -209,12 +209,14 @@ import request, { getBiliImageUrl, getNeteaseImageUrl } from '../api'
 import { getStreamUrl } from '../utils/streamUrl'
 import { useTokenExists } from '../composables/useTokenExists'
 import { useSyncPlayback } from '../composables/useSyncPlayback'
+import { useTheme } from '../composables/useTheme'
 import { DEFAULT_TRACK_COVER } from '../utils/placeholderCover'
 
 const emit = defineEmits(['close', 'trackUpdated', 'switchSource'])
 const player = usePlayerStore()
 const hasToken = useTokenExists()
 const sync = useSyncPlayback()
+const theme = useTheme()
 const lyricsContainer = ref(null)
 const seekBarRef = ref(null)
 const showEditModal = ref(false)
@@ -438,7 +440,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  setSystemChromeColor('#ffffff')
+  theme.syncSystemChrome()
   window.removeEventListener('keydown', handleKeydown)
   stopSeekListeners()
   cancelScrollAnimation()

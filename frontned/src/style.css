@@ -172,3 +172,341 @@ body {
   background-color: #ececef;
   animation: iosShimmer 1.4s ease-in-out infinite;
 }
+
+/* 详情页模糊头图渐隐遮罩（浅色淡入纯白，黑夜淡入纯黑） */
+.hero-fade-overlay {
+  background: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.42) 0%,
+    rgba(255, 255, 255, 0.78) 55%,
+    #ffffff 100%
+  );
+}
+
+/*
+ * ============================================================
+ * 全局 iOS OLED 黑夜模式（html.dark）
+ * 严格遵循 Apple 深色层级：
+ * - 画布纯黑 #000000
+ * - 卡片/弹窗/侧栏 #1c1c1e
+ * - 输入框/控件槽 #2c2c2e
+ * - 激活滑块 #3a3a3c
+ * - 主字 #f5f5f7 / 次字 #98989d / 强调蓝 #0a84ff
+ * ============================================================
+ */
+html.dark {
+  color-scheme: dark;
+  background-color: #000000;
+  color: #f5f5f7;
+
+  /* Element Plus 深色变量覆盖 */
+  --el-bg-color: #1c1c1e;
+  --el-bg-color-page: #000000;
+  --el-bg-color-overlay: #1c1c1e;
+  --el-fill-color: #2c2c2e;
+  --el-fill-color-blank: #2c2c2e;
+  --el-fill-color-light: #2c2c2e;
+  --el-fill-color-lighter: #232326;
+  --el-text-color-primary: #f5f5f7;
+  --el-text-color-regular: #d1d1d6;
+  --el-text-color-secondary: #98989d;
+  --el-text-color-placeholder: #6e6e73;
+  --el-border-color: rgba(255, 255, 255, 0.12);
+  --el-border-color-light: rgba(255, 255, 255, 0.09);
+  --el-border-color-lighter: rgba(255, 255, 255, 0.06);
+  --el-color-primary: #0a84ff;
+}
+
+html.dark body {
+  background-color: #000000;
+  color: #f5f5f7;
+}
+
+/* 详情页模糊头图淡入纯黑 */
+html.dark .hero-fade-overlay {
+  background: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.32) 0%,
+    rgba(0, 0, 0, 0.78) 55%,
+    #000000 100%
+  );
+}
+
+/* 主画布纯黑（排除 PlayerDetail 全屏深色沉浸层与卡片） */
+html.dark .app-shell,
+html.dark .app-shell > div > main,
+html.dark .settings-page-canvas,
+html.dark .lrc-editor-root,
+html.dark .lrc-stage,
+html.dark main .bg-white:not(section):not(.lrc-card):not(.ios-segmented-item):not(.bg-white\/90):not(.bg-white\/85):not(.bg-white\/80):not(.bg-white\/70) {
+  background-color: #000000 !important;
+}
+
+/* 侧边栏、设置分组卡片、LRC 卡片与侧栏：二级深灰 #1c1c1e */
+html.dark .app-sidebar,
+html.dark .lrc-sidebar {
+  background-color: #141416 !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+html.dark section.bg-white,
+html.dark .lrc-card,
+html.dark .app-queue-drawer {
+  background-color: #1c1c1e !important;
+  border-color: rgba(255, 255, 255, 0.09) !important;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.45) !important;
+}
+
+/* 吸顶毛玻璃栏与底部迷你播放条 */
+html.dark .ios-sticky-bar,
+html.dark .app-footer {
+  background-color: rgba(14, 14, 16, 0.86) !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+}
+
+/* 嵌套浅灰区块与输入框槽：三级深灰 #2c2c2e */
+html.dark .bg-\[\#f5f5f7\],
+html.dark .bg-\[\#f5f5f7\]\/75,
+html.dark .bg-\[\#f5f5f7\]\/70,
+html.dark .bg-\[\#f2f2f7\],
+html.dark .bg-\[\#e8e8ed\]\/85,
+html.dark .bg-gray-100,
+html.dark .bg-gray-50,
+html.dark .ios-segmented,
+html.dark .ios-search-field,
+html.dark .lrc-seek-btn,
+html.dark .lrc-kbd {
+  background-color: #1c1c1e !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+/* 卡片内部的 #f5f5f7 / #f2f2f7 再提亮一层到 #2c2c2e 形成清晰层级 */
+html.dark section .bg-\[\#f5f5f7\],
+html.dark section .bg-\[\#f2f2f7\],
+html.dark .lrc-card .ios-segmented,
+html.dark .lrc-card .bg-\[\#f2f2f7\],
+html.dark .lrc-card .lrc-seek-btn,
+html.dark .app-queue-drawer .bg-\[\#f2f2f7\],
+html.dark .ios-sheet-card .bg-\[\#f2f2f7\],
+html.dark .ios-modal-card .bg-\[\#f2f2f7\],
+html.dark .ios-modal-card .bg-\[\#f5f5f7\] {
+  background-color: #2c2c2e !important;
+}
+
+/* 分段控制器激活项 & 侧边栏选中图标 & 设置 Tab 激活态 */
+html.dark .ios-segmented-item.is-active,
+html.dark .sidebar-icon-active,
+html.dark .settings-tab-active {
+  background-color: #3a3a3c !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35) !important;
+}
+html.dark .sidebar-icon-active {
+  color: #0a84ff !important;
+}
+html.dark .ios-segmented-item {
+  color: #98989d !important;
+}
+html.dark .ios-segmented-item:hover {
+  color: #f5f5f7 !important;
+}
+
+/* 搜索框聚焦态 */
+html.dark .ios-search-field:focus-within {
+  background-color: #2c2c2e !important;
+  border-color: rgba(10, 132, 255, 0.65) !important;
+  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.2) !important;
+}
+
+/* 悬停态 */
+html.dark .hover\:bg-\[\#f5f5f7\]:hover,
+html.dark .hover\:bg-\[\#f2f2f7\]:hover,
+html.dark .hover\:bg-white:hover,
+html.dark .hover\:bg-gray-100:hover,
+html.dark .hover\:bg-gray-50:hover,
+html.dark .hover\:bg-black\/\[0\.05\]:hover,
+html.dark .hover\:bg-black\/\[0\.06\]:hover,
+html.dark .lrc-seek-btn:hover {
+  background-color: rgba(255, 255, 255, 0.09) !important;
+}
+
+/* 卡片右下角悬浮毛玻璃播放键 & 详情页返回胶囊 */
+html.dark .bg-white\/90,
+html.dark .bg-white\/80 {
+  background-color: rgba(44, 44, 46, 0.88) !important;
+  color: #f5f5f7 !important;
+}
+html.dark .bg-white\/90.text-\[\#0071e3\],
+html.dark .bg-white\/80.text-\[\#0071e3\] {
+  color: #0a84ff !important;
+}
+
+/* 文字颜色映射（排除 .player-detail-root 内部本身就是浅字） */
+html.dark :not(.player-detail-root) .text-\[\#1d1d1f\],
+html.dark .text-gray-900,
+html.dark .text-gray-800,
+html.dark .text-gray-700,
+html.dark .lrc-kbd,
+html.dark .lrc-seek-btn {
+  color: #f5f5f7 !important;
+}
+
+html.dark .text-\[\#6e6e73\],
+html.dark .text-\[\#86868b\],
+html.dark .text-gray-600,
+html.dark .text-gray-500,
+html.dark .text-gray-400 {
+  color: #98989d !important;
+}
+
+html.dark .text-\[\#a1a1a6\] {
+  color: #6e6e73 !important;
+}
+
+/* 描边与分割线 */
+html.dark .border-black\/\[0\.04\],
+html.dark .border-black\/\[0\.05\],
+html.dark .border-black\/\[0\.06\],
+html.dark .border-black\/\[0\.08\],
+html.dark .border-gray-100,
+html.dark .border-gray-100\/50,
+html.dark .border-gray-200,
+html.dark .border-gray-200\/60,
+html.dark .border-gray-200\/70,
+html.dark .border-gray-200\/80 {
+  border-color: rgba(255, 255, 255, 0.1) !important;
+}
+
+/* 无损 FLAC 极细灰标在黑夜模式下略提亮描边 */
+html.dark .border-black\/\[0\.14\] {
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  color: #aeaeb2 !important;
+}
+
+html.dark .divide-black\/\[0\.06\] > :not(:first-child),
+html.dark .divide-gray-100 > :not(:first-child),
+html.dark .divide-gray-200\/70 > :not(:first-child),
+html.dark .divide-gray-200\/80 > :not(:first-child) {
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+/* 封面微描边 */
+html.dark .ring-black\/\[0\.05\],
+html.dark .ring-black\/\[0\.06\],
+html.dark .ring-black\/\[0\.08\] {
+  --tw-ring-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+/* 底部同步角标描边改黑色融入底栏 */
+html.dark .ring-white {
+  --tw-ring-color: #0e0e10 !important;
+}
+
+/* 骨架屏 */
+html.dark .ios-skeleton {
+  background-color: #232326 !important;
+}
+
+/* 全局 iOS 弹窗深色磨砂玻璃（ActionSheet / SourceSwitch / TrackDetail / EditTrack / Confirm） */
+html.dark .ios-sheet-card,
+html.dark .ios-modal-card,
+html.dark .edit-modal-container,
+html.dark .apple-confirm-container {
+  background-color: rgba(28, 28, 30, 0.96) !important;
+  box-shadow: 0 25px 80px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.12) !important;
+  color: #f5f5f7 !important;
+}
+
+html.dark .ios-sheet-card button.bg-white\/85,
+html.dark .ios-modal-card button.bg-white\/80 {
+  background-color: rgba(44, 44, 46, 0.85) !important;
+}
+html.dark .ios-sheet-card button.bg-white\/85:hover,
+html.dark .ios-modal-card button.bg-white\/80:hover {
+  background-color: #3a3a3c !important;
+}
+
+html.dark .ios-sheet-card .ios-toggle {
+  background-color: #48484a !important;
+}
+html.dark .ios-sheet-card .ios-toggle.is-checked {
+  background-color: #34c759 !important;
+}
+
+html.dark .edit-modal-header {
+  border-bottom-color: rgba(255, 255, 255, 0.1) !important;
+}
+html.dark .edit-modal-title,
+html.dark .apple-confirm-title,
+html.dark .detail-value {
+  color: #f5f5f7 !important;
+}
+html.dark .form-label,
+html.dark .apple-confirm-message,
+html.dark .detail-label,
+html.dark .preview-title,
+html.dark .preview-hint,
+html.dark .cover-tip {
+  color: #98989d !important;
+}
+html.dark .form-input,
+html.dark .form-textarea,
+html.dark .preview-card,
+html.dark .cover-preview,
+html.dark .apple-btn-cancel {
+  background-color: #2c2c2e !important;
+  color: #f5f5f7 !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+html.dark .form-input:focus,
+html.dark .form-textarea:focus {
+  background-color: #3a3a3c !important;
+  border-color: rgba(10, 132, 255, 0.65) !important;
+}
+html.dark .preview-lyrics-box,
+html.dark .ios-modal-card .bg-white\/80 {
+  background-color: #1c1c1e !important;
+  color: #f5f5f7 !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+}
+html.dark .revert-btn,
+html.dark .preview-dismiss {
+  background-color: rgba(255, 255, 255, 0.1) !important;
+  color: #d1d1d6 !important;
+}
+
+/* Settings & LrcEditor 内 Element Plus 输入框与键盘键帽 */
+html.dark .custom-apple-input .el-input__wrapper,
+html.dark .custom-textarea .el-textarea__inner,
+html.dark .el-textarea__inner {
+  background-color: #2c2c2e !important;
+  color: #f5f5f7 !important;
+  box-shadow: none !important;
+}
+html.dark .custom-apple-input .el-input__inner {
+  color: #f5f5f7 !important;
+}
+html.dark .custom-apple-input .el-input__wrapper.is-focus,
+html.dark .custom-textarea .el-textarea__inner:focus {
+  background-color: #3a3a3c !important;
+  border-color: #0a84ff !important;
+}
+html.dark .apple-kbd {
+  background-color: #2c2c2e !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  color: #f5f5f7 !important;
+}
+html.dark .lrc-row-active {
+  background-color: rgba(10, 132, 255, 0.14) !important;
+  border-color: #0a84ff !important;
+}
+html.dark .lrc-row input {
+  color: #f5f5f7 !important;
+}
+html.dark .lrc-row .bg-white {
+  background-color: #2c2c2e !important;
+  color: #d1d1d6 !important;
+}
+html.dark .custom-scrollbar::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.18) !important;
+}

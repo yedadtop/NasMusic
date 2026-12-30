@@ -1,7 +1,7 @@
 <template>
-  <div class="flex flex-col h-screen w-screen bg-white text-gray-800 overflow-hidden font-sans overscroll-contain">
+  <div class="app-shell flex flex-col h-screen w-screen bg-white text-gray-800 overflow-hidden font-sans overscroll-contain">
     <div class="flex flex-1 overflow-hidden" v-show="!isFullScreen">
-      <aside class="hidden landscape:flex md:flex flex-col w-[68px] bg-[#f5f5f7]/90 backdrop-blur-xl border border-black/[0.05] rounded-[20px] m-2 ml-2 shrink-0 items-center py-4 gap-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.03)]">
+      <aside class="app-sidebar hidden landscape:flex md:flex flex-col w-[68px] bg-[#f5f5f7]/90 backdrop-blur-xl border border-black/[0.05] rounded-[20px] m-2 ml-2 shrink-0 items-center py-4 gap-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.03)]">
         <router-link to="/" class="sidebar-icon group" active-class="sidebar-icon-active" exact-active-class="sidebar-icon-active">
           <Icon icon="mdi:music-box-multiple" class="w-6 h-6" />
           <span class="sidebar-tooltip">本地音乐</span>
@@ -22,6 +22,17 @@
           <Icon icon="mdi:cog" class="w-6 h-6" />
           <span class="sidebar-tooltip">设置</span>
         </router-link>
+
+        <!-- 底部黑夜/浅色模式一键切换 -->
+        <button
+          type="button"
+          @click="theme.toggleDark()"
+          class="sidebar-icon group mt-auto cursor-pointer"
+          :title="theme.isDark.value ? '切换到浅色模式' : '切换到黑夜模式'"
+        >
+          <Icon :icon="theme.isDark.value ? 'mdi:weather-sunny' : 'mdi:weather-night'" class="w-5 h-5" />
+          <span class="sidebar-tooltip">{{ theme.isDark.value ? '浅色模式' : '黑夜模式' }}</span>
+        </button>
       </aside>
 
       <main class="flex-1 flex flex-col min-w-0 bg-white relative">
@@ -63,6 +74,14 @@
                 </button>
               </div>
             </div>
+            <button
+              type="button"
+              @click.stop="theme.toggleDark()"
+              class="mobile-nav-icon shrink-0 cursor-pointer"
+              :title="theme.isDark.value ? '切换浅色模式' : '切换黑夜模式'"
+            >
+              <Icon :icon="theme.isDark.value ? 'mdi:weather-sunny' : 'mdi:weather-night'" class="w-5 h-5" />
+            </button>
             <router-link to="/settings" class="mobile-nav-icon shrink-0" active-class="mobile-nav-icon-active" @click.stop>
               <Icon icon="mdi:cog" class="w-5 h-5" />
             </router-link>
@@ -87,7 +106,7 @@
       </transition>
     </router-view>
 
-    <footer v-show="!isFullScreen" class="h-16 sm:h-20 bg-white/85 backdrop-blur-2xl border-t border-black/[0.06] flex items-center justify-between px-4 sm:px-6 shrink-0 z-10 relative">
+    <footer v-show="!isFullScreen" class="app-footer h-16 sm:h-20 bg-white/85 backdrop-blur-2xl border-t border-black/[0.06] flex items-center justify-between px-4 sm:px-6 shrink-0 z-10 relative">
 
       <div class="flex items-center cursor-pointer group flex-1 md:flex-none md:w-1/3 min-w-0 pr-3 h-full" @click="showPlayerDetail = true">
         <div class="relative w-11 h-11 sm:w-14 sm:h-14 bg-gray-100 rounded-[10px] shadow-sm mr-3 sm:mr-4 shrink-0 overflow-hidden group-hover:shadow-md transition-shadow">
@@ -227,7 +246,7 @@
     <Transition name="fade">
       <div v-if="showQueueDrawer" class="fixed inset-0 z-40" @click="showQueueDrawer = false">
         <div
-          class="absolute right-4 bottom-24 w-80 sm:w-96 max-h-[65vh] bg-white/95 backdrop-blur-2xl rounded-[22px] shadow-[0_24px_64px_rgba(0,0,0,0.16)] border border-black/[0.06] flex flex-col overflow-hidden"
+          class="app-queue-drawer absolute right-4 bottom-24 w-80 sm:w-96 max-h-[65vh] bg-white/95 backdrop-blur-2xl rounded-[22px] shadow-[0_24px_64px_rgba(0,0,0,0.16)] border border-black/[0.06] flex flex-col overflow-hidden"
           @click.stop
         >
           <div class="px-4 py-3.5 border-b border-black/[0.06] flex items-center justify-between shrink-0">
@@ -331,7 +350,10 @@ import { Search } from '@element-plus/icons-vue'
 import request, { getBiliImageUrl } from './api'
 import { getStreamUrl } from './utils/streamUrl'
 import { useSyncPlayback } from './composables/useSyncPlayback'
+import { useTheme } from './composables/useTheme'
 import { DEFAULT_TRACK_COVER } from './utils/placeholderCover'
+
+const theme = useTheme()
 
 const showPlayerDetail = ref(false)
 const showQueueDrawer = ref(false)

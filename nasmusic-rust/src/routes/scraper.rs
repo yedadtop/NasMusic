@@ -1,5 +1,6 @@
-use crate::audio_tags::{read_embedded_lyrics, write_audio_cover, write_audio_tags};
+use crate::audio_tags::{encode_cover_jpeg, read_embedded_lyrics, write_audio_cover, write_audio_tags};
 use crate::db::now_str;
+use crate::netease;
 use crate::state::AppState;
 use axum::{
     extract::{Path, Query, State},
@@ -725,28 +726,247 @@ pub async fn get_track_cover_status(
     .into_response()
 }
 
+#[derive(Deserialize, Default)]
+pub struct SingleScrapeBody {
+    /// true 时强制重新刮削且不写入文件/数据库，仅返回预览数据供前端确认后再保存
+    pub preview: Option<bool>,
+    pub title: Option<String>,
+    pub artist_name: Option<String>,
+}
+
+fn clean_query_title_artist(raw_title: &str, raw_artist: &str) -> (String, String) {
+    static BILI_RE: OnceLock<Regex> = OnceLock::new();
+    let mut title = raw_title.trim().to_string();
+    let mut artist = raw_artist.trim().to_string();
+    if BILI_RE
+        .get_or_init(|| Regex::new(r"[《》【】｜]").unwrap())
+        .is_match(&title)
+    {
+        let parsed = clean_bilibili_title(&title);
+        if !parsed.song_name.is_empty() {
+            title = parsed.song_name;
+            if !parsed.artist_name.is_empty() {
+                artist = parsed.artist_name;
+            }
+        }
+    }
+    (title, artist)
+}
+
+/// 预览模式抓取多张高清候选封面（iTunes 1000x1000 + 网易云 800x800），绝不写盘/写库
+async fn preview_cover_candidates(
+    state: &AppState,
+    raw_title: &str,
+    raw_artist: &str,
+) -> Vec<Value> {
+    let (title, artist) = clean_query_title_artist(raw_title, raw_artist);
+    if title.is_empty() {
+        return Vec::new();
+    }
+    let term = format!("{} {}", title, artist).trim().to_string();
+
+    // 并发查 iTunes 与网易云候选封面链接
+    let (itunes_urls, netease_urls) = tokio::join!(
+        async {
+            let mut list: Vec<(String, String, String)> = Vec::new();
+            let Ok(resp) = state
+                .http
+                .get("https://itunes.apple.com/search")
+                .query(&[
+                    ("term", term.as_str()),
+                    ("media", "music"),
+                    ("entity", "song"),
+                    ("limit", "5"),
+                ])
+                .timeout(std::time::Duration::from_secs(8))
+                .send()
+                .await
+            else {
+                return list;
+            };
+            let Ok(data) = resp.json::<Value>().await else {
+                return list;
+            };
+            if let Some(arr) = data.get("results").and_then(|v| v.as_array()) {
+                for item in arr {
+                    let Some(art) = item
+                        .get("artworkUrl100")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                    else {
+                        continue;
+                    };
+                    let hi = art.replace("100x100bb.jpg", "1000x1000bb.jpg");
+                    if list.iter().any(|x| x.0 == hi) {
+                        continue;
+                    }
+                    let cname = item
+                        .get("collectionName")
+                        .or_else(|| item.get("trackName"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    list.push((hi, "iTunes".to_string(), cname));
+                    if list.len() >= 3 {
+                        break;
+                    }
+                }
+            }
+            list
+        },
+        async {
+            let mut list: Vec<(String, String, String)> = Vec::new();
+            let Ok(res) = netease::search_songs(state, &term, 1, 5).await else {
+                return list;
+            };
+            let Some(songs) = res.get("results").and_then(|v| v.as_array()) else {
+                return list;
+            };
+            for s in songs {
+                let cov = s
+                    .get("track_cover")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if cov.is_empty() {
+                    continue;
+                }
+                let hi = if cov.contains('?') {
+                    cov
+                } else {
+                    format!("{}?param=800y800", cov)
+                };
+                if list.iter().any(|x| x.0 == hi) {
+                    continue;
+                }
+                let album = s.get("album_title").and_then(|v| v.as_str()).unwrap_or("");
+                let stitle = s.get("title").and_then(|v| v.as_str()).unwrap_or("");
+                let label = if !album.is_empty() { album } else { stitle }.to_string();
+                list.push((hi, "网易云".to_string(), label));
+                if list.len() >= 2 {
+                    break;
+                }
+            }
+            list
+        }
+    );
+
+    // 合并候选（优先 iTunes 高清，辅以网易云，最多 4 张），并发拉取并转为 base64 供前端无跨域直览
+    let mut targets: Vec<(String, String, String)> = Vec::new();
+    for item in itunes_urls.into_iter().chain(netease_urls.into_iter()) {
+        if targets.len() >= 4 {
+            break;
+        }
+        if !targets.iter().any(|x| x.0 == item.0) {
+            targets.push(item);
+        }
+    }
+
+    let mut handles = Vec::new();
+    for (url, source, label) in targets {
+        let http = state.http_stateless.clone();
+        handles.push(tokio::spawn(async move {
+            let resp = http
+                .get(&url)
+                .timeout(std::time::Duration::from_secs(12))
+                .send()
+                .await
+                .ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            let raw = resp.bytes().await.ok()?.to_vec();
+            if raw.len() < 1024 {
+                return None;
+            }
+            let jpeg = tokio::task::spawn_blocking(move || encode_cover_jpeg(&raw, Some(800), true))
+                .await
+                .ok()?
+                .ok()?;
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&jpeg);
+            Some(json!({
+                "data_url": format!("data:image/jpeg;base64,{}", b64),
+                "source": source,
+                "label": label,
+                "size_kb": (jpeg.len() + 1023) / 1024
+            }))
+        }));
+    }
+
+    let mut out = Vec::new();
+    for h in handles {
+        if let Ok(Some(v)) = h.await {
+            out.push(v);
+        }
+    }
+    out
+}
+
 /// POST /api/scraper/track/{id}/scrape/
 pub async fn post_track_scrape_cover(
     State(state): State<AppState>,
     Path(track_id): Path<i64>,
+    payload: Option<Json<SingleScrapeBody>>,
 ) -> Response {
-    let before: Option<(String, bool)> = state.db.get().ok().and_then(|conn| {
+    let req_body = payload.map(|j| j.0).unwrap_or_default();
+    let is_preview = req_body.preview.unwrap_or(false);
+
+    let before: Option<(String, String, bool)> = state.db.get().ok().and_then(|conn| {
         conn.query_row(
-            "SELECT title, cover_thumbnail FROM library_track WHERE id = ?1",
+            "SELECT t.title, a.name, t.cover_thumbnail
+             FROM library_track t JOIN library_artist a ON t.artist_id = a.id
+             WHERE t.id = ?1",
             params![track_id],
             |r| {
                 let t: String = r.get(0)?;
-                let c: Option<String> = r.get(1)?;
-                Ok((t, c.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false)))
+                let a: String = r.get(1)?;
+                let c: Option<String> = r.get(2)?;
+                Ok((t, a, c.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false)))
             },
         )
         .optional()
         .ok()
         .flatten()
     });
-    let Some((title, had_before)) = before else {
+    let Some((db_title, db_artist, had_before)) = before else {
         return (StatusCode::NOT_FOUND, Json(json!({"detail": "Not found."}))).into_response();
     };
+
+    if is_preview {
+        let q_title = req_body
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&db_title);
+        let q_artist = req_body
+            .artist_name
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or(&db_artist);
+
+        let candidates = preview_cover_candidates(&state, q_title, q_artist).await;
+        if candidates.is_empty() {
+            return Json(json!({
+                "track_id": track_id,
+                "preview": true,
+                "success": false,
+                "message": "未找到匹配的在线封面，可尝试微调歌名或歌手后重试",
+                "candidates": []
+            }))
+            .into_response();
+        }
+        return Json(json!({
+            "track_id": track_id,
+            "preview": true,
+            "success": true,
+            "message": format!("已找到 {} 张候选封面，确认后点击保存即可生效", candidates.len()),
+            "cover_data_url": candidates[0]["data_url"],
+            "candidates": candidates
+        }))
+        .into_response();
+    }
 
     let (success, message) = scrape_cover_for_track(&state, track_id).await;
     let has_after: bool = state
@@ -767,7 +987,7 @@ pub async fn post_track_scrape_cover(
 
     let body = json!({
         "track_id": track_id,
-        "track_title": title,
+        "track_title": db_title,
         "success": success,
         "message": message,
         "had_cover_before": had_before,
@@ -978,24 +1198,69 @@ pub async fn get_track_lyrics_status(
 pub async fn post_track_scrape_lyrics(
     State(state): State<AppState>,
     Path(track_id): Path<i64>,
+    payload: Option<Json<SingleScrapeBody>>,
 ) -> Response {
-    let before: Option<(String, bool)> = state.db.get().ok().and_then(|conn| {
+    let req_body = payload.map(|j| j.0).unwrap_or_default();
+    let is_preview = req_body.preview.unwrap_or(false);
+
+    let before: Option<(String, String, bool)> = state.db.get().ok().and_then(|conn| {
         conn.query_row(
-            "SELECT title, lyrics FROM library_track WHERE id = ?1",
+            "SELECT t.title, a.name, t.lyrics
+             FROM library_track t JOIN library_artist a ON t.artist_id = a.id
+             WHERE t.id = ?1",
             params![track_id],
             |r| {
                 let t: String = r.get(0)?;
-                let l: Option<String> = r.get(1)?;
-                Ok((t, l.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false)))
+                let a: String = r.get(1)?;
+                let l: Option<String> = r.get(2)?;
+                Ok((t, a, l.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false)))
             },
         )
         .optional()
         .ok()
         .flatten()
     });
-    let Some((title, had_before)) = before else {
+    let Some((db_title, db_artist, had_before)) = before else {
         return (StatusCode::NOT_FOUND, Json(json!({"detail": "Not found."}))).into_response();
     };
+
+    if is_preview {
+        let raw_t = req_body
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&db_title);
+        let raw_a = req_body
+            .artist_name
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or(&db_artist);
+        let (title, artist) = clean_query_title_artist(raw_t, raw_a);
+        if title.is_empty() {
+            return Json(json!({
+                "track_id": track_id,
+                "preview": true,
+                "success": false,
+                "message": "歌曲标题为空，无法刮削歌词",
+                "lyrics": ""
+            }))
+            .into_response();
+        }
+        let res = fetch_lyrics_unified(&state.http, &title, &artist).await;
+        return Json(json!({
+            "track_id": track_id,
+            "preview": true,
+            "success": res.success,
+            "message": res.message,
+            "lyrics": res.lyrics,
+            "source": res.source,
+            "matched_track": res.matched_track,
+            "matched_artist": res.matched_artist,
+            "album": res.album
+        }))
+        .into_response();
+    }
 
     let (success, message, source) = scrape_lyrics_for_track(&state, track_id).await;
     let after_lyr: Option<String> = state
@@ -1016,7 +1281,7 @@ pub async fn post_track_scrape_lyrics(
 
     Json(json!({
         "track_id": track_id,
-        "track_title": title,
+        "track_title": db_title,
         "success": success,
         "message": message,
         "source": source,

@@ -1,5 +1,5 @@
 <template>
-  <div class="min-h-full bg-[#f5f5f7] apple-font text-[#1d1d1f]">
+  <div class="settings-page-canvas min-h-full bg-[#f5f5f7] apple-font text-[#1d1d1f]">
   <div class="max-w-3xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-32">
     <div class="mb-6">
       <h1 class="text-[26px] sm:text-[30px] font-bold tracking-tight text-[#1d1d1f] mb-4">设置</h1>
@@ -9,7 +9,7 @@
           type="button"
           @click="activeTab = 'settings'"
           class="px-4 py-1.5 rounded-[10px] text-[14px] font-medium whitespace-nowrap transition-all cursor-pointer"
-          :class="activeTab === 'settings' ? 'bg-white text-[#1d1d1f] font-semibold shadow-xs' : 'text-[#6e6e73] hover:text-[#1d1d1f]'"
+          :class="activeTab === 'settings' ? 'settings-tab-active bg-white text-[#1d1d1f] font-semibold shadow-xs' : 'text-[#6e6e73] hover:text-[#1d1d1f]'"
         >
           通用设置
         </button>
@@ -18,7 +18,7 @@
           type="button"
           @click="activeTab = 'online'"
           class="px-4 py-1.5 rounded-[10px] text-[14px] font-medium whitespace-nowrap transition-all cursor-pointer"
-          :class="activeTab === 'online' ? 'bg-white text-[#1d1d1f] font-semibold shadow-xs' : 'text-[#6e6e73] hover:text-[#1d1d1f]'"
+          :class="activeTab === 'online' ? 'settings-tab-active bg-white text-[#1d1d1f] font-semibold shadow-xs' : 'text-[#6e6e73] hover:text-[#1d1d1f]'"
         >
           在线音源
         </button>
@@ -27,7 +27,7 @@
           type="button"
           @click="activeTab = 'scraper'"
           class="px-4 py-1.5 rounded-[10px] text-[14px] font-medium whitespace-nowrap transition-all cursor-pointer"
-          :class="activeTab === 'scraper' ? 'bg-white text-[#1d1d1f] font-semibold shadow-xs' : 'text-[#6e6e73] hover:text-[#1d1d1f]'"
+          :class="activeTab === 'scraper' ? 'settings-tab-active bg-white text-[#1d1d1f] font-semibold shadow-xs' : 'text-[#6e6e73] hover:text-[#1d1d1f]'"
         >
           刮削
         </button>
@@ -35,7 +35,7 @@
           type="button"
           @click="activeTab = 'auth'"
           class="px-4 py-1.5 rounded-[10px] text-[14px] font-medium whitespace-nowrap transition-all cursor-pointer"
-          :class="activeTab === 'auth' ? 'bg-white text-[#1d1d1f] font-semibold shadow-xs' : 'text-[#6e6e73] hover:text-[#1d1d1f]'"
+          :class="activeTab === 'auth' ? 'settings-tab-active bg-white text-[#1d1d1f] font-semibold shadow-xs' : 'text-[#6e6e73] hover:text-[#1d1d1f]'"
         >
           鉴权
         </button>
@@ -44,7 +44,7 @@
           type="button"
           @click="activeTab = 'trash'"
           class="px-4 py-1.5 rounded-[10px] text-[14px] font-medium whitespace-nowrap transition-all cursor-pointer"
-          :class="activeTab === 'trash' ? 'bg-white text-[#1d1d1f] font-semibold shadow-xs' : 'text-[#6e6e73] hover:text-[#1d1d1f]'"
+          :class="activeTab === 'trash' ? 'settings-tab-active bg-white text-[#1d1d1f] font-semibold shadow-xs' : 'text-[#6e6e73] hover:text-[#1d1d1f]'"
         >
           回收站
         </button>
@@ -63,6 +63,39 @@
     />
 
     <div v-if="hasToken" v-show="activeTab === 'settings'" class="min-h-[600px]">
+
+      <!-- 外观与黑夜模式 -->
+      <section class="mb-8 bg-white rounded-[20px] p-6 sm:p-8 shadow-[0_2px_20px_rgba(0,0,0,0.04)] border border-gray-100/50 transition-all">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <div class="flex items-center">
+            <div class="w-10 h-10 bg-[#1d1d1f] text-white rounded-[10px] flex items-center justify-center mr-4 shrink-0">
+              <Icon :icon="theme.isDark.value ? 'mdi:weather-night' : 'mdi:weather-sunny'" class="w-5 h-5" />
+            </div>
+            <div>
+              <h2 class="text-xl font-semibold tracking-tight">外观模式</h2>
+              <p class="text-[13px] text-[#86868b] mt-0.5">切换浅色与 OLED 纯黑夜览界面</p>
+            </div>
+          </div>
+          <div class="ios-segmented">
+            <button
+              type="button"
+              @click="theme.setDark(false)"
+              class="ios-segmented-item"
+              :class="{ 'is-active': !theme.isDark.value }"
+            >
+              浅色模式
+            </button>
+            <button
+              type="button"
+              @click="theme.setDark(true)"
+              class="ios-segmented-item"
+              :class="{ 'is-active': theme.isDark.value }"
+            >
+              黑夜模式
+            </button>
+          </div>
+        </div>
+      </section>
 
       <section class="mb-8 bg-white rounded-[20px] p-6 sm:p-8 shadow-[0_2px_20px_rgba(0,0,0,0.04)] border border-gray-100/50 transition-all">
         <div class="flex items-center mb-3">
@@ -455,8 +488,10 @@ import AppleConfirmModal from '../components/AppleConfirmModal.vue'
 import request, { setToken } from '../api'
 import { useTokenExists } from '../composables/useTokenExists'
 import { useSyncPlayback } from '../composables/useSyncPlayback'
+import { useTheme } from '../composables/useTheme'
 import { usePlayerStore } from '../stores/player'
 
+const theme = useTheme()
 const playerStore = usePlayerStore()
 
 const TrashContent = defineAsyncComponent(() => import('../components/TrashContent.vue'))

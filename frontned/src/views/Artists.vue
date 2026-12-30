@@ -28,11 +28,11 @@
       </div>
     </div>
 
-    <div v-if="loading && artists.length === 0" class="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-5 sm:gap-6 pt-2">
-      <div v-for="n in 12" :key="n" class="flex flex-col items-center">
-        <div class="w-full aspect-square rounded-full ios-skeleton"></div>
-        <div class="h-3.5 w-2/3 rounded-md ios-skeleton mt-3"></div>
-        <div class="h-3 w-1/3 rounded-md ios-skeleton mt-1.5"></div>
+    <div v-if="loading && artists.length === 0" class="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-4 sm:gap-5 pt-2">
+      <div v-for="n in 12" :key="n">
+        <div class="w-full aspect-square rounded-[14px] ios-skeleton"></div>
+        <div class="h-3.5 w-3/4 rounded-md ios-skeleton mt-2.5"></div>
+        <div class="h-3 w-1/2 rounded-md ios-skeleton mt-1.5"></div>
       </div>
     </div>
 
@@ -40,14 +40,14 @@
       {{ filterKeyword ? '未找到匹配的艺人' : '暂无艺人' }}
     </div>
 
-    <div v-else class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-5 sm:gap-6">
+    <div v-else class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-4 sm:gap-5">
       <div
         v-for="artist in artists"
         :key="artist.id"
         class="group cursor-pointer"
         @click="selectArtist(artist)"
       >
-        <div class="relative aspect-square rounded-full overflow-hidden shadow-[0_6px_20px_rgba(0,0,0,0.08)] group-hover:shadow-[0_12px_30px_rgba(0,0,0,0.14)] ring-1 ring-inset ring-black/[0.06] transition-all duration-300 bg-[#f2f2f7]">
+        <div class="relative aspect-square rounded-[14px] overflow-hidden shadow-[0_6px_18px_rgba(0,0,0,0.08)] group-hover:shadow-[0_14px_30px_rgba(0,0,0,0.14)] ring-1 ring-inset ring-black/[0.06] transition-all duration-300 bg-[#f2f2f7]">
           <img
             :src="getAvatarUrl(artist)"
             :alt="artist.name"
@@ -56,7 +56,7 @@
             class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 lazy-image"
             @load="onImageLoad"
           >
-          <!-- 右下角克制毛玻璃播放按钮（不遮挡人脸） -->
+          <!-- 右下角克制毛玻璃播放按钮 -->
           <button
             type="button"
             @click.stop="playArtist(artist)"
@@ -66,7 +66,7 @@
             <Icon icon="mdi:play" class="w-5 h-5 ml-0.5" />
           </button>
         </div>
-        <div class="mt-2.5 text-center px-1">
+        <div class="mt-2.5">
           <div class="font-semibold text-[13.5px] sm:text-sm text-[#1d1d1f] group-hover:text-[#0071e3] transition-colors truncate">
             {{ artist.name }}
           </div>

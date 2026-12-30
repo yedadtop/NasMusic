@@ -11,7 +11,7 @@
           class="absolute inset-0 bg-cover bg-center opacity-25 pointer-events-none hero-blur-bg"
           :style="{ backgroundImage: `url(${getCoverUrl()})` }"
         ></div>
-        <div class="absolute inset-0 bg-gradient-to-b from-white/45 via-white/75 to-white pointer-events-none"></div>
+        <div class="absolute inset-0 hero-fade-overlay pointer-events-none"></div>
 
         <div class="relative z-10 max-w-5xl mx-auto">
           <div class="mb-6">

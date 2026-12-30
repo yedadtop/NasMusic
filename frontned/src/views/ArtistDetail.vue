@@ -11,7 +11,7 @@
           class="absolute inset-0 bg-cover bg-center opacity-25 pointer-events-none hero-blur-bg"
           :style="{ backgroundImage: `url(${artist.cover || DEFAULT_ARTIST_COVER})` }"
         ></div>
-        <div class="absolute inset-0 bg-gradient-to-b from-white/45 via-white/75 to-white pointer-events-none"></div>
+        <div class="absolute inset-0 hero-fade-overlay pointer-events-none"></div>
 
         <div class="relative z-10 max-w-5xl mx-auto">
           <div class="mb-6">
@@ -26,7 +26,7 @@
           </div>
 
           <div class="flex flex-col sm:flex-row items-center sm:items-end gap-6 sm:gap-7">
-            <div class="w-36 h-36 sm:w-44 sm:h-44 rounded-full overflow-hidden shadow-[0_18px_40px_rgba(0,0,0,0.16)] ring-2 ring-white bg-[#f2f2f7] shrink-0">
+            <div class="w-44 h-44 sm:w-52 sm:h-52 rounded-[18px] overflow-hidden shadow-[0_20px_44px_rgba(0,0,0,0.18)] ring-1 ring-inset ring-black/[0.08] bg-[#f2f2f7] shrink-0">
               <img
                 :src="artist.cover || DEFAULT_ARTIST_COVER"
                 @error="$event.target.src = DEFAULT_ARTIST_COVER"
