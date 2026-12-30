@@ -42,8 +42,21 @@ function buildShuffleOrder(total: number, currentIndex: number): number[] {
 
 // ===== 多设备同步回执（由 useSyncPlayback 注入，避免 store 反向依赖 composable）=====
 // 本地播放操作发生时回调 composable，由其提交到后端广播给其他设备
+export interface SyncChangeMeta {
+  /** 仅切换播放模式等元数据，保持时间轴不变不打断播放 */
+  keepTimeline?: boolean
+  /** 显式 seek 目标秒数（避免读取滞后的 audio.currentTime） */
+  seekTime?: number
+  /** 已解析好的流地址（用于在线源切换等） */
+  streamUrl?: string
+}
+
 export interface SyncAdapter {
-  onLocalChange(kind: 'state' | 'transport'): void
+  onLocalChange(kind: 'state' | 'transport', meta?: SyncChangeMeta): void
+  /** 同步模式接管音频时返回实时播放进度（Web Audio 模式下 <audio> 处于暂停） */
+  getLivePosition?(): number | null
+  /** 同步模式是否正在接管音频引擎 */
+  isSyncActive?(): boolean
 }
 
 let syncAdapter: SyncAdapter | null = null
@@ -198,7 +211,7 @@ export const usePlayerStore = defineStore('player', () => {
       playMode.value = 'sequential'
       clearShuffleQueue()
     }
-    notifySync('state')
+    notifySync('state', { keepTimeline: true })
   }
 
   function resetPlayer() {
@@ -365,7 +378,7 @@ export const usePlayerStore = defineStore('player', () => {
       fetchBilibiliLyrics(track.title)
     }
     // nextTrack/prevTrack 的成功路径均以 playTrack 收尾，此处统一回执同步
-    notifySync('state')
+    notifySync('state', { keepTimeline: true })
   }
 
   function syncPlaylist(tracks: any[]) {
@@ -464,11 +477,11 @@ export const usePlayerStore = defineStore('player', () => {
   function stop() {
     isPlaying.value = false
     currentTime.value = 0
-    if (audioElement.value) {
+    if (audioElement.value && !syncAdapter?.isSyncActive?.()) {
       audioElement.value.pause()
       audioElement.value.currentTime = 0
     }
-    notifySync('transport')
+    notifySync('transport', { seekTime: 0 })
   }
 
   // ===== 同步基础设施：由 useSyncPlayback 调用 =====
@@ -481,17 +494,17 @@ export const usePlayerStore = defineStore('player', () => {
     applyingRemote = v
   }
 
-  function notifySync(kind: 'state' | 'transport') {
-    if (!applyingRemote && syncAdapter) syncAdapter.onLocalChange(kind)
+  function notifySync(kind: 'state' | 'transport', meta?: SyncChangeMeta) {
+    if (!applyingRemote && syncAdapter) syncAdapter.onLocalChange(kind, meta)
   }
 
-  // 用户主动 seek（进度条/歌词点击）：写 audio + store 并回执同步
+  // 用户主动 seek（进度条/歌词点击）：同步模式下交给引擎精准定位，否则直接写 <audio>
   function seek(time: number) {
     currentTime.value = time
-    if (audioElement.value) {
+    if (audioElement.value && !syncAdapter?.isSyncActive?.()) {
       audioElement.value.currentTime = time
     }
-    notifySync('transport')
+    notifySync('transport', { seekTime: time })
   }
 
   function setCurrentTime(time: number) {
@@ -512,10 +525,12 @@ export const usePlayerStore = defineStore('player', () => {
 
   // ===== 本地快照：持久化与恢复 =====
 
-  /** 真实进度：优先取 <audio>（store 的 currentTime 受 timeupdate 节流影响略滞后） */
+  /** 真实进度：优先取同步引擎，其次取 <audio>（store 的 currentTime 受节流影响略滞后） */
   function livePosition(): number {
     // 恢复定位中 / src 尚未就绪时，<audio>.currentTime 恒为 0，不能采信
     if (restoringPosition.value) return currentTime.value
+    const syncPos = syncAdapter?.getLivePosition?.()
+    if (typeof syncPos === 'number' && isFinite(syncPos)) return syncPos
     const audio = audioElement.value
     if (audio && audio.src && audio.readyState > 0) {
       const t = audio.currentTime

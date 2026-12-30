@@ -202,11 +202,13 @@ import AppleToast from './AppleToast.vue'
 import request, { getBiliImageUrl, getNeteaseImageUrl } from '../api'
 import { getStreamUrl } from '../utils/streamUrl'
 import { useTokenExists } from '../composables/useTokenExists'
+import { useSyncPlayback } from '../composables/useSyncPlayback'
 import { DEFAULT_TRACK_COVER } from '../utils/placeholderCover'
 
 const emit = defineEmits(['close', 'trackUpdated', 'switchSource'])
 const player = usePlayerStore()
 const hasToken = useTokenExists()
+const sync = useSyncPlayback()
 const lyricsContainer = ref(null)
 const seekBarRef = ref(null)
 const showEditModal = ref(false)
@@ -639,6 +641,12 @@ const formatTime = (seconds) => {
 }
 
 const togglePlay = () => {
+  if (!player.currentTrack) return
+  if (sync.enabled.value) {
+    sync.unlockAudio()
+    player.togglePlay()
+    return
+  }
   player.togglePlay()
   if (player.audioElement) {
     if (player.isPlaying) {
@@ -716,6 +724,15 @@ const startSeekDrag = (e) => {
 }
 
 const prevTrack = async () => {
+  if (sync.enabled.value) {
+    sync.unlockAudio()
+    if (player.playMode === 'single') {
+      sync.restartCurrentTrack()
+      return
+    }
+    player.prevTrack()
+    return
+  }
   if (player.prevTrack() && player.audioElement) {
     try {
       const url = await getStreamUrl(player.currentTrack, { localFirst: player.onlineLocalFirst })
@@ -734,6 +751,15 @@ const prevTrack = async () => {
 }
 
 const nextTrack = async () => {
+  if (sync.enabled.value) {
+    sync.unlockAudio()
+    if (player.playMode === 'single') {
+      sync.restartCurrentTrack()
+      return
+    }
+    await player.nextTrack()
+    return
+  }
   if (await player.nextTrack() && player.audioElement) {
     try {
       const url = await getStreamUrl(player.currentTrack, { localFirst: player.onlineLocalFirst })
@@ -752,7 +778,8 @@ const nextTrack = async () => {
 }
 
 const seekToLine = (time) => {
-  if (player.audioElement) {
+  if (sync.enabled.value || player.audioElement) {
+    if (sync.enabled.value) sync.unlockAudio()
     player.seek(time)
     isUserScrolling = false
     if (scrollTimeout) { clearTimeout(scrollTimeout); scrollTimeout = null }

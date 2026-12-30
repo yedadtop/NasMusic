@@ -69,9 +69,9 @@ pub async fn token_auth_middleware(
         return next.run(req).await;
     }
 
-    // 豁免：B 站歌曲歌词查询（POST 但纯只读）
+    // 豁免：B 站歌曲歌词查询（POST 但纯只读）、多设备同步缓冲就绪回执（只听设备无令牌也需上报就绪）
     let normalized = path.trim_end_matches('/');
-    if normalized == "/api/scraper/lyrics/bilibili" {
+    if normalized == "/api/scraper/lyrics/bilibili" || normalized == "/api/playback/ready" {
         return next.run(req).await;
     }
 

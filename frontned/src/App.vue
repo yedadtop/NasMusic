@@ -201,7 +201,7 @@
         @mouseleave="endDrag"
       >
         <div class="absolute top-0 left-0 h-full bg-gray-200/50 w-full rounded-full"></div>
-        <div class="h-full bg-[#0071e3] relative transition-all rounded-full" :style="{ width: player.progress + '%' }">
+        <div class="h-full bg-[#0071e3] relative transition-all rounded-full" :style="{ width: footerProgress + '%' }">
           <div 
             class="absolute w-3 h-3 bg-[#0071e3] rounded-full shadow-md transition-all duration-150"
             :class="isDragging ? 'opacity-100 scale-125' : 'opacity-0 group-hover/progress:opacity-100 group-hover/progress:scale-110'"
@@ -344,6 +344,8 @@ const searchInput = ref(null)
 const libraryRef = ref(null)
 const progressBar = ref(null)
 const isDragging = ref(false)
+const dragPercent = ref(0)
+const footerProgress = computed(() => (isDragging.value ? dragPercent.value * 100 : player.progress))
 const route = useRoute()
 const player = usePlayerStore()
 // 先恢复本地快照，再建立同步连接：后端会话为空（服务器刚重启/没人播放）时保留
@@ -457,7 +459,7 @@ onMounted(() => {
       player.setOnlineLocalFirst(res.data.config.local_first !== false)
     }
   }).catch(() => {})
-  if (restoredSnapshot) restoreAudioFromSnapshot(restoredSnapshot)
+  if (restoredSnapshot && !sync.enabled.value) restoreAudioFromSnapshot(restoredSnapshot)
 })
 
 onUnmounted(() => {
@@ -670,10 +672,26 @@ const loadAndPlayTrack = async (track, { preferSource = '', exclude = [], seekTo
 
 const handleSwitchOnlineSource = async (sourceId) => {
   const track = player.currentTrack
-  if (!track || !track.is_online || !audioRef.value) return
+  if (!track || !track.is_online) return
+  failedOnlineSources.value = []
+  if (sync.enabled.value) {
+    sync.unlockAudio()
+    try {
+      const url = await getStreamUrl(track, {
+        preferSource: sourceId,
+        localFirst: player.onlineLocalFirst,
+      })
+      if (!url || player.currentTrack !== track) return
+      player.setOnlineSource(track._resolvedSource || null)
+      await sync.submitStateWithStreamUrl(url)
+    } catch (error) {
+      console.error('同步模式切换音源失败:', error)
+    }
+    return
+  }
+  if (!audioRef.value) return
   const resumeTime = audioRef.value.currentTime || 0
   const wasPlaying = player.isPlaying
-  failedOnlineSources.value = []
   try {
     await loadAndPlayTrack(track, {
       preferSource: sourceId,
@@ -717,7 +735,16 @@ const handlePlayTrack = async ({ track, index, tracks, source }) => {
   }
 
   failedOnlineSources.value = []
+  if (sync.enabled.value) sync.unlockAudio()
   player.playTrack(track, index, tracks)
+
+  // 同步模式开启时，由同步引擎统一走「prepare → ready → go」，发起端绝不抢跑 <audio>.play()
+  if (sync.enabled.value) {
+    if (libraryRef.value && route.path === '/' && !wasSearching) {
+      libraryRef.value.scrollToCurrentTrack?.()
+    }
+    return
+  }
 
   if (audioRef.value) {
     try {
@@ -740,6 +767,11 @@ const handlePlayTrack = async ({ track, index, tracks, source }) => {
 
 const togglePlay = () => {
   if (!player.currentTrack) return
+  if (sync.enabled.value) {
+    sync.unlockAudio()
+    player.togglePlay()
+    return
+  }
   player.togglePlay()
   if (audioRef.value) {
     if (player.isPlaying) {
@@ -763,6 +795,8 @@ const togglePlay = () => {
 }
 
 const handleTimeUpdate = () => {
+  // Web Audio 同步引擎接管期间由 rAF 刷新进度，忽略原生 <audio> 的 timeupdate
+  if (sync.enabled.value && sync.engineMode.value === 'webaudio') return
   // 恢复定位完成前，<audio> 的 currentTime 还是 0（load 后尚未 seek），
   // 采信它会把快照进度冲掉、进度条跳回开头
   if (!audioRef.value || player.restoringPosition) return
@@ -770,25 +804,24 @@ const handleTimeUpdate = () => {
 }
 
 const handleLoadedMetadata = () => {
+  if (sync.enabled.value && sync.engineMode.value === 'webaudio') return
   if (audioRef.value) {
     player.setDuration(audioRef.value.duration)
   }
 }
 
 const handleEnded = async () => {
-  // 多设备同步：切歌推进只由 leader 执行（避免各设备对"下一首"计算不一致），
-  // 其余设备等待 leader 的广播；shuffle 随机模式下尤其关键
-  if (sync.enabled.value && !sync.isLeader.value) return
+  if (sync.enabled.value) {
+    sync.onHtmlAudioEnded()
+    return
+  }
   const hasNext = await player.nextTrack()
   if (!hasNext) {
-    // 播放列表播完：stop() 会把"已停止"同步给其他设备
     player.stop()
   } else if (audioRef.value) {
     try {
       failedOnlineSources.value = []
       await loadAndPlayTrack(player.currentTrack, { shouldPlay: true })
-      // 单曲循环：重播同一首，需把"从头播放"同步给其他设备
-      if (player.playMode === 'single') sync.collectAndSubmit('transport')
     } catch (error) {
       console.error('获取播放链接出错:', error)
       player.isPlaying = false
@@ -797,31 +830,47 @@ const handleEnded = async () => {
 }
 
 const handleSeek = (e) => {
-  if (!audioRef.value || !player.duration) return
+  if (!player.duration || isDragging.value) return
   const rect = e.currentTarget.getBoundingClientRect()
-  const percent = (e.clientX - rect.left) / rect.width
+  const percent = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+  if (sync.enabled.value) sync.unlockAudio()
   player.seek(percent * player.duration)
 }
 
 const startDrag = (e) => {
-  if (!audioRef.value || !player.duration) return
+  if (!player.duration || !progressBar.value) return
   isDragging.value = true
-  handleSeek(e)
+  const rect = progressBar.value.getBoundingClientRect()
+  dragPercent.value = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
 }
 
 const onDrag = (e) => {
-  if (!isDragging.value || !player.duration) return
+  if (!isDragging.value || !player.duration || !progressBar.value) return
   const rect = progressBar.value.getBoundingClientRect()
-  const percent = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-  player.seek(percent * player.duration)
+  dragPercent.value = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
 }
 
 const endDrag = () => {
+  if (!isDragging.value) return
+  const pct = dragPercent.value
   isDragging.value = false
+  if (player.duration) {
+    if (sync.enabled.value) sync.unlockAudio()
+    player.seek(pct * player.duration)
+  }
 }
 
 const prevTrack = async () => {
   const wasPlaying = player.isPlaying
+  if (sync.enabled.value) {
+    sync.unlockAudio()
+    if (player.playMode === 'single') {
+      sync.restartCurrentTrack()
+      return
+    }
+    player.prevTrack()
+    return
+  }
   if (player.prevTrack() && audioRef.value) {
     try {
       failedOnlineSources.value = []
@@ -835,6 +884,15 @@ const prevTrack = async () => {
 
 const nextTrack = async () => {
   const wasPlaying = player.isPlaying
+  if (sync.enabled.value) {
+    sync.unlockAudio()
+    if (player.playMode === 'single') {
+      sync.restartCurrentTrack()
+      return
+    }
+    await player.nextTrack()
+    return
+  }
   const hasNext = await player.nextTrack()
   if (hasNext && audioRef.value) {
     try {

@@ -61,9 +61,10 @@ pub fn build_router(state: AppState) -> Router {
                 .post(scanner::restore_trash)
                 .delete(scanner::delete_trash),
         )
-        // 4. Playback (Party Mode SSE + REST + NTP Time)
+        // 4. Playback (Party Mode SSE + REST + Ready Barrier + Monotonic NTP Time)
         .route("/api/playback/stream", get(playback::playback_stream))
         .route("/api/playback/command", post(playback::playback_command))
+        .route("/api/playback/ready", post(playback::playback_ready))
         .route("/api/playback/state", get(playback::playback_state))
         .route("/api/playback/time", get(playback::playback_time))
         // 5. Scraper (Cover + Lyrics + Bilibili)

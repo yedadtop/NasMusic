@@ -196,9 +196,77 @@
           开启后，家庭内网中所有开启此功能的设备将同步播放同一首歌、同一进度；任意设备均可控制播放、暂停、切歌与进度。控制操作需要令牌。
         </p>
 
-        <div v-if="syncEnabled" class="flex items-center gap-3 text-[13px] text-[#86868b] bg-[#f5f5f7] rounded-[12px] px-4 py-3">
-          <span class="w-2 h-2 rounded-full flex-shrink-0" :class="statusDotClass"></span>
-          <span>{{ statusTextSync }}</span>
+        <div v-if="syncEnabled" class="space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[13px] text-[#86868b] bg-[#f5f5f7] rounded-[12px] px-4 py-3">
+            <div class="flex items-center gap-3">
+              <span class="w-2 h-2 rounded-full flex-shrink-0" :class="statusDotClass"></span>
+              <span>{{ statusTextSync }}</span>
+            </div>
+            <span v-if="syncMetricsText" class="text-[12px] font-mono text-[#86868b]">
+              {{ syncMetricsText }}
+            </span>
+          </div>
+
+          <div class="bg-[#f5f5f7] rounded-[12px] px-4 py-3.5 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="text-[14px] font-medium text-[#1d1d1f]">本机延迟微调</span>
+                <span class="text-[12px] font-mono px-2 py-0.5 rounded-md bg-white text-[#1d1d1f] border border-gray-200/70">
+                  {{ manualOffsetLabel }}
+                </span>
+              </div>
+              <div class="flex items-center gap-2">
+                <button
+                  v-if="sync.manualOffsetMs.value !== 0"
+                  type="button"
+                  @click="sync.setManualOffsetMs(0)"
+                  class="text-[12px] px-2.5 py-1 rounded-lg bg-white text-[#86868b] hover:text-[#1d1d1f] border border-gray-200/70 transition-colors cursor-pointer"
+                >
+                  归零
+                </button>
+                <button
+                  type="button"
+                  @click="onToggleCalibration"
+                  class="text-[12px] font-medium px-3 py-1 rounded-lg transition-colors cursor-pointer"
+                  :class="sync.calibrating.value
+                    ? 'bg-[#ff3b30] text-white hover:bg-[#e03228]'
+                    : 'bg-[#0071e3] text-white hover:bg-[#0062cc]'"
+                >
+                  {{ sync.calibrating.value ? '停止校准' : '节拍校准' }}
+                </button>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-3">
+              <span class="text-[11px] font-mono text-[#86868b] w-11">-300ms</span>
+              <input
+                type="range"
+                min="-300"
+                max="300"
+                step="1"
+                :value="sync.manualOffsetMs.value"
+                @input="onOffsetSliderInput"
+                class="flex-1 h-1.5 accent-[#0071e3] cursor-pointer"
+              />
+              <span class="text-[11px] font-mono text-[#86868b] w-11 text-right">+300ms</span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                v-for="delta in [-10, -5, -1, 1, 5, 10]"
+                :key="delta"
+                type="button"
+                @click="nudgeManualOffset(delta)"
+                class="text-[12px] font-mono px-2.5 py-1 rounded-lg bg-white text-[#1d1d1f] hover:bg-gray-100 active:scale-95 border border-gray-200/70 transition cursor-pointer"
+              >
+                {{ delta > 0 ? `+${delta}ms` : `${delta}ms` }}
+              </button>
+            </div>
+
+            <p class="text-[12px] text-[#86868b] leading-relaxed">
+              两台设备同时点「节拍校准」会每秒同步发出提示音。若听到两声「哒-哒」，在偏慢的设备上点「+」提前出声，调至完全重合为一声「哒」即可（仅保存于本机）。
+            </p>
+          </div>
         </div>
       </section>
 
@@ -432,6 +500,38 @@ const statusTextSync = computed(() => {
     default: return '未连接'
   }
 })
+
+const syncMetricsText = computed(() => {
+  if (sync.status.value !== 'connected') return ''
+  const parts = [sync.engineMode.value === 'webaudio' ? 'Web Audio' : 'HTMLAudio']
+  if (sync.clockRttMs.value !== null) parts.push(`RTT ${sync.clockRttMs.value}ms`)
+  if (sync.lastDriftMs.value !== null) {
+    const sign = sync.lastDriftMs.value > 0 ? '+' : ''
+    parts.push(`偏差 ${sign}${sync.lastDriftMs.value}ms`)
+  }
+  return parts.join(' · ')
+})
+
+const manualOffsetLabel = computed(() => {
+  const v = sync.manualOffsetMs.value
+  if (v === 0) return '0 ms（默认）'
+  return v > 0 ? `+${v} ms（提前出声）` : `${v} ms（延后出声）`
+})
+
+const onOffsetSliderInput = (e) => {
+  sync.setManualOffsetMs(Number(e.target.value))
+}
+
+const nudgeManualOffset = (delta) => {
+  sync.setManualOffsetMs(sync.manualOffsetMs.value + delta)
+}
+
+const onToggleCalibration = async () => {
+  const ok = await sync.toggleCalibration()
+  if (!ok && sync.calibrating.value === false) {
+    // 停止校准或浏览器未解锁音频时不额外打扰
+  }
+}
 
 const saveToken = async () => {
   const token = tokenInput.value.trim()
@@ -718,6 +818,9 @@ onMounted(async () => {
 
 onUnmounted(() => {
   stopPolling()
+  if (sync.calibrating.value) {
+    sync.toggleCalibration()
+  }
 })
 </script>
 

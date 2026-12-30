@@ -12,19 +12,27 @@ use futures::stream::Stream;
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
 const MAX_CLIENTS: usize = 64;
+/// 所有设备就绪后统一起播的提前量（秒）：多机 180ms 覆盖局域网投递与硬件调度；单机 30ms 零延迟感且不吞前奏
+const GO_LEAD_MULTI_SECS: f64 = 0.18;
+const GO_LEAD_SINGLE_SECS: f64 = 0.03;
+/// 多设备同步暂停提前量（秒）
+const PAUSE_LEAD_SECS: f64 = 0.12;
+/// 切歌准备阶段最长等待超时（毫秒）：给手机解码大体积 FLAC 留足余量，全员就绪会提前触发
+const PREPARE_TRACK_TIMEOUT_MS: u64 = 5000;
+/// 同曲 Seek / 续播准备阶段最长等待超时（毫秒）：Web Audio 已在内存，通常 <20ms 即全员就绪
+const PREPARE_TRANSPORT_TIMEOUT_MS: u64 = 900;
 
-fn now_unix_f64() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
+/// 服务端单调时钟（秒）：免疫系统 NTP 校时回拨/跳变，提供微秒级稳定时间基准
+pub fn mono_now_f64() -> f64 {
+    static BOOT: OnceLock<Instant> = OnceLock::new();
+    BOOT.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
 #[derive(Clone, Debug)]
@@ -36,17 +44,26 @@ struct ClientEntry {
 #[derive(Clone, Debug)]
 struct HubInner {
     track: Value,
+    /// 由发起端解析后的相对流地址（如 /stream/12/ 或 /api/online/proxy?...），确保多端拉取同一份音频字节
+    stream_url: Value,
     playlist: Value,
     index: Value,
     play_mode: Value,
     shuffle_order: Value,
     shuffle_pos: Value,
     is_playing: bool,
+    /// 会话阶段：idle | preparing | playing | paused
+    phase: String,
     position: f64,
     position_at: f64,
     seq: u64,
     roster_version: u64,
     last_kind: String,
+    /// 当前准备阶段对应的 seq 与已就绪客户端集合
+    prepare_seq: u64,
+    ready_clients: HashSet<String>,
+    /// 本次 prepare 是否由全量 state 指令发起（决定推送载荷是否带 playlist 等大字段）
+    prepare_is_full: bool,
     clients: HashMap<String, ClientEntry>,
     conns: HashMap<u64, String>,
     conn_seq: u64,
@@ -62,17 +79,22 @@ impl PlaybackHub {
         Self {
             inner: Mutex::new(HubInner {
                 track: Value::Null,
+                stream_url: Value::Null,
                 playlist: json!([]),
                 index: json!(-1),
                 play_mode: json!("sequential"),
                 shuffle_order: json!([]),
                 shuffle_pos: json!(0),
                 is_playing: false,
+                phase: "idle".to_string(),
                 position: 0.0,
-                position_at: now_unix_f64(),
+                position_at: mono_now_f64(),
                 seq: 0,
                 roster_version: 0,
                 last_kind: "state".to_string(),
+                prepare_seq: 0,
+                ready_clients: HashSet::new(),
+                prepare_is_full: false,
                 clients: HashMap::new(),
                 conns: HashMap::new(),
                 conn_seq: 0,
@@ -93,7 +115,7 @@ impl PlaybackHub {
             client_id.to_string(),
             ClientEntry {
                 conn_id: conn,
-                joined_at: prev_at.unwrap_or_else(now_unix_f64),
+                joined_at: prev_at.unwrap_or_else(mono_now_f64),
             },
         );
         g.conns.insert(conn, client_id.to_string());
@@ -109,7 +131,12 @@ impl PlaybackHub {
             if let Some(cur) = g.clients.get(&cid) {
                 if cur.conn_id == conn {
                     g.clients.remove(&cid);
+                    g.ready_clients.remove(&cid);
                     g.roster_version += 1;
+                    // 若正在等待全员就绪，掉线后剩余设备已全部就绪则立刻放行起播
+                    if g.phase == "preparing" && !g.clients.is_empty() && Self::all_ready_locked(&g) {
+                        Self::transition_to_go_locked(&mut g);
+                    }
                 }
             }
         }
@@ -117,53 +144,182 @@ impl PlaybackHub {
         self.notify.notify_waiters();
     }
 
-    pub fn apply_command(&self, kind: &str, payload: &Value) -> Result<Value, &'static str> {
+    /// 处理播放指令：多设备起播/切歌/Seek 自动走「prepare → 全员 ready → go」两阶段屏障
+    pub fn apply_command(
+        self: &Arc<Self>,
+        kind: &str,
+        payload: &Value,
+    ) -> Result<Value, &'static str> {
         if kind != "state" && kind != "transport" {
             return Err("kind 必须为 state 或 transport");
         }
-        let mut g = self.inner.lock().unwrap();
-        if kind == "state" {
-            if let Some(v) = payload.get("track") {
-                g.track = v.clone();
+
+        let mut spawn_timeout: Option<(u64, u64)> = None;
+        let snap = {
+            let mut g = self.inner.lock().unwrap();
+            let old_fp = track_fingerprint(&g.track);
+            let old_playing = g.is_playing;
+            let keep_timeline = payload
+                .get("keep_timeline")
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false);
+
+            if kind == "state" {
+                if let Some(v) = payload.get("track") {
+                    g.track = v.clone();
+                }
+                if let Some(v) = payload.get("stream_url") {
+                    g.stream_url = v.clone();
+                } else if track_fingerprint(&g.track) != old_fp {
+                    g.stream_url = Value::Null;
+                }
+                if let Some(v) = payload.get("playlist") {
+                    g.playlist = v.clone();
+                }
+                if let Some(v) = payload.get("index") {
+                    g.index = v.clone();
+                }
+                if let Some(v) = payload.get("play_mode") {
+                    g.play_mode = v.clone();
+                }
+                if let Some(v) = payload.get("shuffle_order") {
+                    g.shuffle_order = v.clone();
+                }
+                if let Some(v) = payload.get("shuffle_pos") {
+                    g.shuffle_pos = v.clone();
+                }
+            } else if let Some(v) = payload.get("stream_url") {
+                g.stream_url = v.clone();
             }
-            if let Some(v) = payload.get("playlist") {
-                g.playlist = v.clone();
+
+            let new_fp = track_fingerprint(&g.track);
+            let track_changed = new_fp != old_fp;
+
+            // 仅切换播放模式/队列元数据且曲目未变：保持时间轴不动，不打断正在同步播放的音频
+            if keep_timeline && !track_changed && g.phase == "playing" {
+                g.seq += 1;
+                g.last_kind = "state".to_string();
+                Self::snapshot_locked(&g)
+            } else {
+                if let Some(v) = payload.get("is_playing").and_then(|x| x.as_bool()) {
+                    g.is_playing = v;
+                }
+                if let Some(v) = payload.get("position").and_then(|x| x.as_f64()) {
+                    g.position = v.max(0.0);
+                }
+
+                let now = mono_now_f64();
+                let online = g.clients.len();
+
+                if !g.is_playing || g.track.is_null() {
+                    g.phase = if g.track.is_null() {
+                        "idle".to_string()
+                    } else {
+                        "paused".to_string()
+                    };
+                    g.ready_clients.clear();
+                    let lead = if online >= 2 && old_playing && !track_changed {
+                        PAUSE_LEAD_SECS
+                    } else {
+                        0.0
+                    };
+                    g.position_at = now + lead;
+                    g.seq += 1;
+                    g.last_kind = kind.to_string();
+                } else if online == 0 {
+                    // 无 SSE 订阅者（如外部脚本调试）：直接记录播放态
+                    g.phase = "playing".to_string();
+                    g.ready_clients.clear();
+                    g.position_at = now;
+                    g.seq += 1;
+                    g.last_kind = kind.to_string();
+                } else {
+                    // 1 台或多台设备在线：统一走「prepare → 全员 ready → go」屏障，
+                    // 单机也能在解码完成后从 0.000s 完整起播且不吞前奏，多机则严格同毫秒齐发
+                    g.phase = "preparing".to_string();
+                    g.ready_clients.clear();
+                    g.position_at = now;
+                    g.seq += 1;
+                    g.prepare_seq = g.seq;
+                    g.prepare_is_full = kind == "state";
+                    g.last_kind = "prepare".to_string();
+                    let timeout_ms = if track_changed || kind == "state" {
+                        PREPARE_TRACK_TIMEOUT_MS
+                    } else {
+                        PREPARE_TRANSPORT_TIMEOUT_MS
+                    };
+                    spawn_timeout = Some((g.prepare_seq, timeout_ms));
+                }
+
+                Self::snapshot_locked(&g)
             }
-            if let Some(v) = payload.get("index") {
-                g.index = v.clone();
-            }
-            if let Some(v) = payload.get("play_mode") {
-                g.play_mode = v.clone();
-            }
-            if let Some(v) = payload.get("shuffle_order") {
-                g.shuffle_order = v.clone();
-            }
-            if let Some(v) = payload.get("shuffle_pos") {
-                g.shuffle_pos = v.clone();
-            }
-        }
-        if let Some(v) = payload.get("is_playing").and_then(|x| x.as_bool()) {
-            g.is_playing = v;
-        }
-        if let Some(v) = payload.get("position").and_then(|x| x.as_f64()) {
-            g.position = v.max(0.0);
-        }
-        // 预约时刻同步（Scheduled Start / Pause）：
-        // 多台设备在线时，给所有设备留出统一提前量（起播 250ms / 暂停 100ms），
-        // 让发起端与从动端在同一个服务器毫秒时刻齐刷刷出声或静音；单设备在线时零延迟。
-        let now = now_unix_f64();
-        let lead = if g.clients.len() >= 2 {
-            if g.is_playing { 0.25 } else { 0.10 }
-        } else {
-            0.0
         };
-        g.position_at = now + lead;
-        g.seq += 1;
-        g.last_kind = kind.to_string();
-        let snap = Self::snapshot_locked(&g);
-        drop(g);
+
         self.notify.notify_waiters();
+
+        if let Some((target_seq, timeout_ms)) = spawn_timeout {
+            let hub = Arc::clone(self);
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(timeout_ms)).await;
+                hub.fire_go_if_preparing(target_seq);
+            });
+        }
+
         Ok(snap)
+    }
+
+    /// 客户端上报当前 prepare_seq 已完成音频解码/缓冲与定位
+    pub fn mark_ready(&self, client_id: &str, seq: u64) -> Result<Value, &'static str> {
+        let mut fired = false;
+        let snap = {
+            let mut g = self.inner.lock().unwrap();
+            if !g.clients.contains_key(client_id) {
+                return Err("客户端未连接");
+            }
+            if g.phase == "preparing" && g.prepare_seq == seq {
+                g.ready_clients.insert(client_id.to_string());
+                if Self::all_ready_locked(&g) {
+                    Self::transition_to_go_locked(&mut g);
+                    fired = true;
+                }
+            }
+            Self::snapshot_locked(&g)
+        };
+        if fired {
+            self.notify.notify_waiters();
+        }
+        Ok(snap)
+    }
+
+    fn fire_go_if_preparing(&self, target_seq: u64) {
+        let mut fired = false;
+        {
+            let mut g = self.inner.lock().unwrap();
+            if g.phase == "preparing" && g.prepare_seq == target_seq {
+                Self::transition_to_go_locked(&mut g);
+                fired = true;
+            }
+        }
+        if fired {
+            self.notify.notify_waiters();
+        }
+    }
+
+    fn all_ready_locked(g: &HubInner) -> bool {
+        !g.clients.is_empty() && g.clients.keys().all(|cid| g.ready_clients.contains(cid))
+    }
+
+    fn transition_to_go_locked(g: &mut HubInner) {
+        let lead = if g.clients.len() >= 2 {
+            GO_LEAD_MULTI_SECS
+        } else {
+            GO_LEAD_SINGLE_SECS
+        };
+        g.phase = "playing".to_string();
+        g.position_at = mono_now_f64() + lead;
+        g.seq += 1;
+        g.last_kind = "go".to_string();
+        g.ready_clients.clear();
     }
 
     pub fn snapshot(&self) -> Value {
@@ -171,7 +327,12 @@ impl PlaybackHub {
         Self::snapshot_locked(&g)
     }
 
-    pub async fn wait_change(&self, last_seq: u64, last_roster: u64, timeout: Duration) -> Option<Value> {
+    pub async fn wait_change(
+        &self,
+        last_seq: u64,
+        last_roster: u64,
+        timeout: Duration,
+    ) -> Option<Value> {
         let notified = self.notify.notified();
         {
             let g = self.inner.lock().unwrap();
@@ -198,21 +359,32 @@ impl PlaybackHub {
 
         json!({
             "track": g.track,
+            "stream_url": g.stream_url,
             "playlist": g.playlist,
             "index": g.index,
             "play_mode": g.play_mode,
             "shuffle_order": g.shuffle_order,
             "shuffle_pos": g.shuffle_pos,
             "is_playing": g.is_playing,
+            "phase": g.phase,
             "position": g.position,
             "position_at": g.position_at,
             "seq": g.seq,
             "roster_version": g.roster_version,
             "last_kind": g.last_kind,
-            "server_time": now_unix_f64(),
+            "prepare_is_full": g.prepare_is_full,
+            "server_time": mono_now_f64(),
             "leader_id": leader,
             "online": g.clients.len(),
         })
+    }
+}
+
+fn value_id_str(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
     }
 }
 
@@ -220,10 +392,20 @@ fn track_fingerprint(track: &Value) -> Value {
     let Some(obj) = track.as_object() else {
         return Value::Null;
     };
+    if obj.get("is_online").and_then(|v| v.as_bool()).unwrap_or(false) {
+        if let Some(id) = obj.get("netease_id").and_then(value_id_str) {
+            return Value::String(format!("n{}", id));
+        }
+        if let Some(id) = obj.get("id").and_then(value_id_str) {
+            return Value::String(format!("n{}", id));
+        }
+        return Value::Null;
+    }
     if obj.get("is_bilibili").and_then(|v| v.as_bool()).unwrap_or(false) {
         let bvid = obj.get("bvid").and_then(|v| v.as_str()).unwrap_or("");
-        Value::String(format!("b{}", bvid))
-    } else if let Some(id) = obj.get("id") {
+        return Value::String(format!("b{}", bvid));
+    }
+    if let Some(id) = obj.get("id").and_then(value_id_str) {
         Value::String(format!("t{}", id))
     } else {
         Value::Null
@@ -241,31 +423,54 @@ fn format_sse_envelope(kind: &str, snap: &Value) -> String {
     if kind != "roster" {
         obj.insert("seq".to_string(), snap["seq"].clone());
     }
-    if kind == "state" {
-        for k in [
-            "track",
-            "playlist",
-            "index",
-            "play_mode",
-            "shuffle_order",
-            "shuffle_pos",
-            "is_playing",
-            "position",
-            "position_at",
-        ] {
-            obj.insert(k.to_string(), snap[k].clone());
+    match kind {
+        "state" => {
+            for k in [
+                "track",
+                "stream_url",
+                "playlist",
+                "index",
+                "play_mode",
+                "shuffle_order",
+                "shuffle_pos",
+                "is_playing",
+                "phase",
+                "position",
+                "position_at",
+            ] {
+                obj.insert(k.to_string(), snap[k].clone());
+            }
         }
-    } else if kind == "transport" {
-        obj.insert("track_fp".to_string(), track_fingerprint(&snap["track"]));
-        obj.insert("is_playing".to_string(), snap["is_playing"].clone());
-        obj.insert("position".to_string(), snap["position"].clone());
-        obj.insert("position_at".to_string(), snap["position_at"].clone());
+        "prepare" => {
+            let full = snap["prepare_is_full"].as_bool().unwrap_or(true);
+            obj.insert("track_fp".to_string(), track_fingerprint(&snap["track"]));
+            obj.insert("track".to_string(), snap["track"].clone());
+            obj.insert("stream_url".to_string(), snap["stream_url"].clone());
+            obj.insert("is_playing".to_string(), snap["is_playing"].clone());
+            obj.insert("phase".to_string(), snap["phase"].clone());
+            obj.insert("position".to_string(), snap["position"].clone());
+            obj.insert("position_at".to_string(), snap["position_at"].clone());
+            if full {
+                for k in ["playlist", "index", "play_mode", "shuffle_order", "shuffle_pos"] {
+                    obj.insert(k.to_string(), snap[k].clone());
+                }
+            }
+        }
+        "go" | "transport" => {
+            obj.insert("track_fp".to_string(), track_fingerprint(&snap["track"]));
+            obj.insert("stream_url".to_string(), snap["stream_url"].clone());
+            obj.insert("is_playing".to_string(), snap["is_playing"].clone());
+            obj.insert("phase".to_string(), snap["phase"].clone());
+            obj.insert("position".to_string(), snap["position"].clone());
+            obj.insert("position_at".to_string(), snap["position_at"].clone());
+        }
+        _ => {}
     }
     serde_json::to_string(&env).unwrap_or_default()
 }
 
 struct SubGuard {
-    hub: std::sync::Arc<PlaybackHub>,
+    hub: Arc<PlaybackHub>,
     conn: u64,
 }
 
@@ -307,7 +512,10 @@ pub async fn playback_stream(
         }
     };
 
-    let guard = SubGuard { hub: hub.clone(), conn };
+    let guard = SubGuard {
+        hub: hub.clone(),
+        conn,
+    };
 
     let stream = async_stream(hub, guard);
     let mut resp = Sse::new(stream).into_response();
@@ -321,7 +529,7 @@ pub async fn playback_stream(
 }
 
 fn async_stream(
-    hub: std::sync::Arc<PlaybackHub>,
+    hub: Arc<PlaybackHub>,
     guard: SubGuard,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, Infallible>>(16);
@@ -339,15 +547,16 @@ fn async_stream(
         }
 
         loop {
-            match hub.wait_change(last_seq, last_roster, Duration::from_secs(3)).await {
+            match hub
+                .wait_change(last_seq, last_roster, Duration::from_secs(3))
+                .await
+            {
                 None => {
                     let ping = json!({
                         "kind": "ping",
-                        "server_time": now_unix_f64()
+                        "server_time": mono_now_f64()
                     });
-                    let ev = Event::default()
-                        .comment("ping")
-                        .data(ping.to_string());
+                    let ev = Event::default().comment("ping").data(ping.to_string());
                     if tx.send(Ok(ev)).await.is_err() {
                         break;
                     }
@@ -386,14 +595,31 @@ pub async fn playback_command(
     }
 }
 
+#[derive(Deserialize)]
+pub struct ReadyPayload {
+    pub client_id: String,
+    pub seq: u64,
+}
+
+/// POST /api/playback/ready/ — 客户端缓冲/解码就绪回执（免鉴权，仅校验 client_id 在线）
+pub async fn playback_ready(
+    State(state): State<AppState>,
+    Json(body): Json<ReadyPayload>,
+) -> Response {
+    match state.hub.mark_ready(&body.client_id, body.seq) {
+        Ok(snap) => (StatusCode::OK, Json(snap)).into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "message": msg }))).into_response(),
+    }
+}
+
 /// GET /api/playback/state/
 pub async fn playback_state(State(state): State<AppState>) -> Json<Value> {
     Json(state.hub.snapshot())
 }
 
-/// GET /api/playback/time/ — 极轻量 NTP 校时端点（无锁、无缓存，供客户端测算精确 RTT 与时钟偏移）
+/// GET /api/playback/time/ — 极轻量单调时钟 NTP 校时端点（无锁、无缓存，供客户端测算精确 RTT 与时钟偏移）
 pub async fn playback_time() -> Response {
-    let body = format!("{{\"server_time\":{:.6}}}", now_unix_f64());
+    let body = format!("{{\"server_time\":{:.6}}}", mono_now_f64());
     let mut resp = (StatusCode::OK, body).into_response();
     resp.headers_mut().insert(
         header::CONTENT_TYPE,
