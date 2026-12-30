@@ -106,7 +106,10 @@ impl AppState {
     }
 
     pub fn auth_snapshot(&self) -> RuntimeAuth {
-        self.runtime_auth.read().unwrap().clone()
+        self.runtime_auth
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub async fn clear_discover_cache(&self) {

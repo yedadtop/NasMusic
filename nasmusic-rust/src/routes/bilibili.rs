@@ -649,6 +649,13 @@ pub async fn bili_playurl(
         .or_else(|| best.get("src"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    if audio_url.is_empty() || !audio_url.starts_with("https://") {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "message": "未找到有效的音频流地址" })),
+        )
+            .into_response();
+    }
     let audio_codec = best
         .get("id")
         .or_else(|| best.get("codecid"))
@@ -658,11 +665,23 @@ pub async fn bili_playurl(
     let audio_size = best.get("size").and_then(|v| v.as_i64()).unwrap_or(bandwidth);
     let bitrate = if bandwidth > 0 { (bandwidth + 500) / 1000 } else { 0 };
 
+    // 仅由服务端缓存上游流地址并签发短时 stream_id，杜绝代理接口被当作任意 URL 的开放 SSRF 跳板
+    let stream_id = uuid::Uuid::new_v4().simple().to_string();
+    AppState::set_cached(
+        &state.playurl_cache,
+        format!("bili_stream:{}", stream_id),
+        json!({ "url": audio_url }),
+        3600,
+    )
+    .await;
+    let proxy_url = format!("/api/scraper/bili/proxy/?id={}", stream_id);
+
     Json(json!({
         "success": true,
         "bvid": bvid,
         "cid": cid,
         "audio_url": audio_url,
+        "proxy_url": proxy_url,
         "quality_desc": quality_desc(audio_codec),
         "audio_size": audio_size,
         "audio_codecid": audio_codec,
@@ -673,39 +692,51 @@ pub async fn bili_playurl(
 
 #[derive(Deserialize)]
 pub struct BiliProxyQuery {
-    pub url: Option<String>,
+    pub id: Option<String>,
 }
 
-/// GET /api/scraper/bili/proxy/?url=...
+/// GET /api/scraper/bili/proxy/?id=...
+/// 只代理服务端 playurl 接口缓存过的音频流 ID，禁止接收客户端任意 URL
 pub async fn bili_proxy_stream(
     State(state): State<AppState>,
     Query(q): Query<BiliProxyQuery>,
     headers: HeaderMap,
 ) -> Response {
-    let url = q.url.unwrap_or_default().trim().to_string();
-    if url.is_empty() {
+    let stream_id = q.id.unwrap_or_default().trim().to_string();
+    if stream_id.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({ "message": "url 参数不能为空" })),
+            Json(json!({ "message": "缺少有效的流标识 id" })),
         )
             .into_response();
     }
-    if !url.starts_with("https://") {
+
+    let Some(cached) =
+        AppState::get_cached(&state.playurl_cache, &format!("bili_stream:{}", stream_id)).await
+    else {
         return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "message": "无效的媒体URL" })),
+            StatusCode::GONE,
+            Json(json!({ "message": "音频流链接已过期，请重新播放" })),
         )
             .into_response();
-    }
+    };
+    let Some(url) = cached.get("url").and_then(|v| v.as_str()).filter(|u| u.starts_with("https://")) else {
+        return (
+            StatusCode::GONE,
+            Json(json!({ "message": "音频流链接无效" })),
+        )
+            .into_response();
+    };
 
     let range = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("bytes=0-");
 
+    // 使用无共享 Cookie 池的 http_stateless，避免代理请求携带其他站点 Cookie
     let upstream = state
-        .http
-        .get(&url)
+        .http_stateless
+        .get(url)
         .header("Referer", BILI_REFERER)
         .header("Accept", "*/*")
         .header("Accept-Encoding", "identity")
@@ -730,10 +761,18 @@ pub async fn bili_proxy_stream(
     }
 
     let status = up.status();
+    // 严格限制响应 Content-Type 为音视频/二进制流，防止上游返回 HTML 造成同源 XSS
     let ct = up
         .headers()
         .get(header::CONTENT_TYPE)
-        .cloned()
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.split(';').next().unwrap_or("").trim().to_ascii_lowercase())
+        .filter(|m| {
+            m.starts_with("audio/")
+                || m == "video/mp4"
+                || m == "application/octet-stream"
+        })
+        .and_then(|m| HeaderValue::from_str(&m).ok())
         .unwrap_or_else(|| HeaderValue::from_static("audio/mp4"));
     let cl = up.headers().get(header::CONTENT_LENGTH).cloned();
     let cr = up.headers().get(header::CONTENT_RANGE).cloned();
@@ -743,6 +782,10 @@ pub async fn bili_proxy_stream(
     *resp.status_mut() = status;
     let h = resp.headers_mut();
     h.insert(header::CONTENT_TYPE, ct);
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     if let Some(v) = cl {
         h.insert(header::CONTENT_LENGTH, v);
     }

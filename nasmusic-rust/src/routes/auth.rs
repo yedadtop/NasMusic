@@ -93,7 +93,10 @@ pub async fn complete_setup(
     };
 
     // 加写锁，保证一次性初始化的原子性，防止并发重复初始化
-    let mut auth_guard = state.runtime_auth.write().unwrap();
+    let mut auth_guard = state
+        .runtime_auth
+        .write()
+        .unwrap_or_else(|e| e.into_inner());
     if auth_guard.initialized {
         return (
             StatusCode::FORBIDDEN,

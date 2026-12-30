@@ -1365,6 +1365,50 @@
 
 ---
 
+## 34. 数据库热备份与回收站自动清理
+
+> 本节全部接口（包括 `GET` 查询与下载）均**需要有效访问令牌**，防止数据库中的配置信息被未授权访问。
+
+### 34.1 获取备份列表与维护策略
+
+- **接口地址**：`GET /api/system/backups/`
+- **返回格式**（HTTP 200 OK）：
+  ```json
+  {
+    "auto_enabled": true,
+    "keep_count": 7,
+    "trash_retention_days": 30,
+    "backup_dir": "media/backups",
+    "backups": [
+      {
+        "filename": "nasmusic_20261230_204000.sqlite3",
+        "size": 262144,
+        "created_at": "2026-12-30T20:40:00"
+      }
+    ]
+  }
+  ```
+
+### 34.2 立即执行热备份
+
+- **接口地址**：`POST /api/system/backups/`
+- **说明**：使用 SQLite 原生 `VACUUM INTO` 在 WAL 模式下原子热备到 `<media>/backups/`，并自动按 `keep_count` 裁剪过期备份。
+
+### 34.3 更新自动备份与回收站清理策略
+
+- **接口地址**：`PUT /api/system/backups/config/`
+- **Body 参数**（均可选）：
+  - `auto_enabled` (boolean): 是否开启每日自动热备
+  - `keep_count` (int): 保留最近份数（1~60）
+  - `trash_retention_days` (int): 回收站自动清理天数（0 为关闭，1~365）
+
+### 34.4 下载 / 删除指定备份
+
+- **下载**：`GET /api/system/backups/{filename}/download/`（支持 Header 或 `?token=`）
+- **删除**：`DELETE /api/system/backups/{filename}/`
+
+---
+
 ## 多歌手支持说明
 
 ### 数据模型

@@ -68,6 +68,7 @@ async fn main() -> anyhow::Result<()> {
     }
     tracing::info!("==================================================");
 
+    routes::backup::spawn_maintenance_task(state.clone());
     let app = routes::build_router(state);
     // 在路由匹配前统一去掉尾部斜杠（兼容 Django 风格的 /api/tracks/ 与 /api/tracks）
     let service = tower::Layer::layer(

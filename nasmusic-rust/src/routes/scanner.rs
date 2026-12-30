@@ -605,9 +605,11 @@ pub async fn get_trash(State(state): State<AppState>) -> Response {
     let files = get_music_path(&conn)
         .map(|mp| collect_trash_files(&mp))
         .unwrap_or_default();
+    let maintenance = crate::routes::backup::load_maintenance_config(&conn);
     Json(json!({
         "count": files.len(),
-        "files": files
+        "files": files,
+        "retention_days": maintenance.trash_retention_days,
     }))
     .into_response()
 }

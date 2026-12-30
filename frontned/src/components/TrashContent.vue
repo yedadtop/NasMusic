@@ -12,29 +12,37 @@
     />
 
     <section class="mb-10 bg-white rounded-[20px] p-6 sm:p-8 shadow-[0_2px_20px_rgba(0,0,0,0.04)] border border-gray-100/50">
-      <div class="flex flex-col sm:flex-row gap-4 mb-6">
-        <div class="w-full sm:w-auto">
-          <el-button
-            type="primary"
-            :loading="loadingTrash"
-            @click="fetchTrashFiles"
-            class="w-full custom-apple-button"
-          >
-            <Icon icon="mdi:refresh" class="w-4 h-4 mr-2" />
-            查看垃圾箱
-          </el-button>
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+        <div class="flex flex-col sm:flex-row gap-4">
+          <div class="w-full sm:w-auto">
+            <el-button
+              type="primary"
+              :loading="loadingTrash"
+              @click="fetchTrashFiles"
+              class="w-full custom-apple-button"
+            >
+              <Icon icon="mdi:refresh" class="w-4 h-4 mr-2" />
+              查看垃圾箱
+            </el-button>
+          </div>
+          <div v-if="trashFiles.length > 0" class="w-full sm:w-auto">
+            <el-button
+              type="warning"
+              :loading="restoringAll"
+              @click="openRestoreAllConfirm"
+              class="w-full custom-apple-button"
+            >
+              <Icon icon="mdi:restore" class="w-4 h-4 mr-2" />
+              恢复全部
+            </el-button>
+          </div>
         </div>
-        <div v-if="trashFiles.length > 0" class="w-full sm:w-auto">
-          <el-button
-            type="warning"
-            :loading="restoringAll"
-            @click="openRestoreAllConfirm"
-            class="w-full custom-apple-button"
-          >
-            <Icon icon="mdi:restore" class="w-4 h-4 mr-2" />
-            恢复全部
-          </el-button>
-        </div>
+        <span
+          v-if="retentionDays !== null"
+          class="text-[12.5px] text-[#86868b]"
+        >
+          {{ retentionDays > 0 ? `超过 ${retentionDays} 天的回收站文件将自动清理（可在通用设置调整）` : '已关闭自动清理，文件将永久保留' }}
+        </span>
       </div>
 
       <div v-if="trashFiles.length === 0 && showTrashList" class="text-center py-8 text-[#86868b]">
@@ -88,6 +96,7 @@ const showToast = (message, type = 'success') => {
 
 const showTrashList = ref(false)
 const trashFiles = ref([])
+const retentionDays = ref(null)
 const loadingTrash = ref(false)
 const restoringAll = ref(false)
 
@@ -130,6 +139,9 @@ const fetchTrashFiles = async () => {
     loadingTrash.value = true
     const res = await request.get('/scanner/trash/')
     trashFiles.value = res.data.files || []
+    if (typeof res.data.retention_days === 'number') {
+      retentionDays.value = res.data.retention_days
+    }
     showTrashList.value = true
   } catch (error) {
     console.error('获取回收站失败:', error)

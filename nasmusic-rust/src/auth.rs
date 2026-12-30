@@ -52,25 +52,31 @@ pub fn token_matches(expected: &str, provided: Option<&str>) -> bool {
     a.len() == b.len() && bool::from(a.ct_eq(b))
 }
 
-/// 写操作鉴权中间件：GET/HEAD/OPTIONS 放行；特定只读 POST 接口豁免
+/// 写操作鉴权中间件：GET/HEAD 放行（除数据库备份等敏感只读接口）；特定只读 POST 接口豁免
 pub async fn token_auth_middleware(
     State(state): State<AppState>,
     req: Request,
     next: Next,
 ) -> Response {
     let method = req.method();
-    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+    if *method == Method::OPTIONS {
         return next.run(req).await;
     }
 
     let path = req.uri().path();
-    // 只对 /api/ 下的写操作启用鉴权（反代路径等透传）
+    // 只对 /api/ 下的接口启用鉴权（反代路径等透传）
     if !path.starts_with("/api/") {
         return next.run(req).await;
     }
 
-    // 豁免：B 站歌曲歌词查询（POST 但纯只读）、多设备同步缓冲就绪回执（只听设备无令牌也需上报就绪）、一次性首次初始化接口（由 handler 自行加锁校验仅允许执行一次）
     let normalized = path.trim_end_matches('/');
+    let is_sensitive_get = normalized == "/api/system/backups"
+        || normalized.starts_with("/api/system/backups/");
+    if matches!(*method, Method::GET | Method::HEAD) && !is_sensitive_get {
+        return next.run(req).await;
+    }
+
+    // 豁免：B 站歌曲歌词查询（POST 但纯只读）、多设备同步缓冲就绪回执（只听设备无令牌也需上报就绪）、一次性首次初始化接口（由 handler 自行加锁校验仅允许执行一次）
     if normalized == "/api/scraper/lyrics/bilibili"
         || normalized == "/api/playback/ready"
         || normalized == "/api/system/setup"

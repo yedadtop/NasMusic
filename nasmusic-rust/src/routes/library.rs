@@ -200,10 +200,16 @@ pub async fn list_tracks(
         list_params.push(rusqlite::types::Value::Integer(size as i64));
         list_params.push(rusqlite::types::Value::Integer(offset as i64));
 
-        let mut stmt = conn.prepare(&list_sql).unwrap();
-        let ids = stmt
-            .query_map(rusqlite::params_from_iter(list_params.iter()), |r| r.get::<_, i64>(0))
-            .map(|rows| rows.flatten().collect())
+        let ids = conn
+            .prepare(&list_sql)
+            .ok()
+            .and_then(|mut stmt| {
+                stmt.query_map(rusqlite::params_from_iter(list_params.iter()), |r| {
+                    r.get::<_, i64>(0)
+                })
+                .ok()
+                .map(|rows| rows.flatten().collect())
+            })
             .unwrap_or_default();
         (total as usize, ids)
     } else {
@@ -214,10 +220,14 @@ pub async fn list_tracks(
             "SELECT id FROM library_track ORDER BY {} LIMIT ?1 OFFSET ?2",
             order_clause
         );
-        let mut stmt = conn.prepare(&list_sql).unwrap();
-        let ids = stmt
-            .query_map(params![size as i64, offset as i64], |r| r.get::<_, i64>(0))
-            .map(|rows| rows.flatten().collect())
+        let ids = conn
+            .prepare(&list_sql)
+            .ok()
+            .and_then(|mut stmt| {
+                stmt.query_map(params![size as i64, offset as i64], |r| r.get::<_, i64>(0))
+                    .ok()
+                    .map(|rows| rows.flatten().collect())
+            })
             .unwrap_or_default();
         (total as usize, ids)
     };
@@ -294,7 +304,13 @@ pub async fn random_track(
         .filter(|id| !exclude.contains(id))
         .collect();
     let pool = if filtered.is_empty() { &all_ids } else { &filtered };
-    let chosen_id = *pool.choose(&mut rand::thread_rng()).unwrap();
+    let Some(&chosen_id) = pool.choose(&mut rand::thread_rng()) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "success": false, "message": "曲库为空" })),
+        )
+            .into_response();
+    };
 
     match query_track_item(&conn, chosen_id, &base_url) {
         Some(track) => Json(json!({ "success": true, "track": track })).into_response(),
@@ -576,6 +592,12 @@ pub async fn update_track(
     }
 }
 
+fn touch_file_mtime(path: &std::path::Path) {
+    if let Ok(file) = fs::OpenOptions::new().write(true).open(path) {
+        let _ = file.set_modified(std::time::SystemTime::now());
+    }
+}
+
 /// 将文件移入音乐库根目录下的 .trash 文件夹
 pub fn move_file_to_trash(file_path: &str, music_path: Option<&str>) {
     let src = PathBuf::from(file_path);
@@ -605,7 +627,10 @@ pub fn move_file_to_trash(file_path: &str, music_path: Option<&str>) {
         dst = trash_dir.join(new_name);
     }
 
-    if fs::rename(&src, &dst).is_err() {
+    if fs::rename(&src, &dst).is_ok() {
+        // 刷新 mtime 为移入回收站的当前时间，确保自动清理严格按「删除时间」而非音频原创建时间计算
+        touch_file_mtime(&dst);
+    } else {
         // 跨分区或占用时后台重试
         let src_c = src.clone();
         let dst_c = dst.clone();
@@ -614,6 +639,7 @@ pub fn move_file_to_trash(file_path: &str, music_path: Option<&str>) {
                 if fs::rename(&src_c, &dst_c).is_ok()
                     || (fs::copy(&src_c, &dst_c).is_ok() && fs::remove_file(&src_c).is_ok())
                 {
+                    touch_file_mtime(&dst_c);
                     return;
                 }
                 std::thread::sleep(std::time::Duration::from_secs(2));
@@ -704,7 +730,7 @@ pub async fn list_artists(
                 |r| r.get(0),
             )
             .unwrap_or(0);
-        let mut stmt = conn
+        let rows = conn
             .prepare(
                 "SELECT a.id, a.name, COUNT(ta.id) as tc
                  FROM library_artist a
@@ -714,12 +740,14 @@ pub async fn list_artists(
                  ORDER BY tc DESC, a.id ASC
                  LIMIT ?2 OFFSET ?3",
             )
-            .unwrap();
-        let rows = stmt
-            .query_map(params![like, size as i64, offset as i64], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            .ok()
+            .and_then(|mut stmt| {
+                stmt.query_map(params![like, size as i64, offset as i64], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .ok()
+                .map(|r| r.flatten().collect())
             })
-            .map(|r| r.flatten().collect())
             .unwrap_or_default();
         (total as usize, rows)
     } else {
@@ -734,7 +762,7 @@ pub async fn list_artists(
                 |r| r.get(0),
             )
             .unwrap_or(0);
-        let mut stmt = conn
+        let rows = conn
             .prepare(
                 "SELECT a.id, a.name, COUNT(ta.id) as tc
                  FROM library_artist a
@@ -743,12 +771,14 @@ pub async fn list_artists(
                  ORDER BY tc DESC, a.id ASC
                  LIMIT ?1 OFFSET ?2",
             )
-            .unwrap();
-        let rows = stmt
-            .query_map(params![size as i64, offset as i64], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            .ok()
+            .and_then(|mut stmt| {
+                stmt.query_map(params![size as i64, offset as i64], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .ok()
+                .map(|r| r.flatten().collect())
             })
-            .map(|r| r.flatten().collect())
             .unwrap_or_default();
         (total as usize, rows)
     };
@@ -890,7 +920,7 @@ pub async fn list_albums(
                 |r| r.get(0),
             )
             .unwrap_or(0);
-        let mut stmt = conn
+        let rows = conn
             .prepare(
                 "SELECT al.id, al.title, a.name, COUNT(t.id) as tc
                  FROM library_album al
@@ -901,19 +931,21 @@ pub async fn list_albums(
                  ORDER BY tc DESC, al.id ASC
                  LIMIT ?2 OFFSET ?3",
             )
-            .unwrap();
-        let rows = stmt
-            .query_map(params![like, size as i64, offset as i64], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            .ok()
+            .and_then(|mut stmt| {
+                stmt.query_map(params![like, size as i64, offset as i64], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
+                .ok()
+                .map(|r| r.flatten().collect())
             })
-            .map(|r| r.flatten().collect())
             .unwrap_or_default();
         (total as usize, rows)
     } else {
         let total: i64 = conn
             .query_row("SELECT COUNT(*) FROM library_album", [], |r| r.get(0))
             .unwrap_or(0);
-        let mut stmt = conn
+        let rows = conn
             .prepare(
                 "SELECT al.id, al.title, a.name, COUNT(t.id) as tc
                  FROM library_album al
@@ -923,12 +955,14 @@ pub async fn list_albums(
                  ORDER BY tc DESC, al.id ASC
                  LIMIT ?1 OFFSET ?2",
             )
-            .unwrap();
-        let rows = stmt
-            .query_map(params![size as i64, offset as i64], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            .ok()
+            .and_then(|mut stmt| {
+                stmt.query_map(params![size as i64, offset as i64], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
+                .ok()
+                .map(|r| r.flatten().collect())
             })
-            .map(|r| r.flatten().collect())
             .unwrap_or_default();
         (total as usize, rows)
     };

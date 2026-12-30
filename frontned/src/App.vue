@@ -377,6 +377,7 @@ import request, { getBiliImageUrl, getToken, setToken } from './api'
 import { getStreamUrl } from './utils/streamUrl'
 import { useSyncPlayback } from './composables/useSyncPlayback'
 import { useTheme } from './composables/useTheme'
+import { useMediaSession } from './composables/useMediaSession'
 import { setAuthDisabled } from './composables/useTokenExists'
 import { DEFAULT_TRACK_COVER } from './utils/placeholderCover'
 
@@ -1128,6 +1129,29 @@ const adjustVolume = (delta) => {
     showVolumeTooltip.value = false
   }, 1500)
 }
+
+useMediaSession({
+  onPlay: () => {
+    if (player.currentTrack && !player.isPlaying) togglePlay()
+  },
+  onPause: () => {
+    if (player.currentTrack && player.isPlaying) togglePlay()
+  },
+  onPrev: () => {
+    prevTrack()
+  },
+  onNext: () => {
+    nextTrack()
+  },
+  onSeek: (time) => {
+    if (!player.currentTrack) return
+    if (sync.enabled.value) sync.unlockAudio()
+    player.seek(time)
+  },
+  onStop: () => {
+    player.stop()
+  }
+})
 
 watch(() => player.currentTrack, (track) => {
   if (track) {

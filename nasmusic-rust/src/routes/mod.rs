@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod backup;
 pub mod bilibili;
 pub mod discover;
 pub mod library;
@@ -27,10 +28,26 @@ pub fn build_router(state: AppState) -> Router {
     let media_service = ServeDir::new(&state.config.media_dir);
 
     let api_router = Router::new()
-        // 0. Auth & First-Time Setup
+        // 0. Auth & First-Time Setup & System Backups
         .route("/api/auth/verify", post(auth::verify_token))
         .route("/api/system/setup-status", get(auth::setup_status))
         .route("/api/system/setup", post(auth::complete_setup))
+        .route(
+            "/api/system/backups",
+            get(backup::list_backups).post(backup::create_backup),
+        )
+        .route(
+            "/api/system/backups/config",
+            axum::routing::put(backup::update_backup_config),
+        )
+        .route(
+            "/api/system/backups/{filename}",
+            delete(backup::delete_backup),
+        )
+        .route(
+            "/api/system/backups/{filename}/download",
+            get(backup::download_backup),
+        )
         // 1. Library: tracks / artists / albums
         .route("/api/tracks", get(library::list_tracks))
         .route("/api/tracks/random", get(library::random_track))

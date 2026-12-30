@@ -157,32 +157,35 @@ pub fn clean_bilibili_title(title: &str) -> ParsedBiliTitle {
         .get_or_init(|| Regex::new(r"《([^》]+)》").unwrap())
         .captures(&cleaned)
     {
-        let full = caps.get(0).unwrap();
-        song_name = caps.get(1).unwrap().as_str().trim().to_string();
-        let before = cleaned[..full.start()].trim();
-        let after = cleaned[full.end()..].trim();
+        if let (Some(full), Some(inner)) = (caps.get(0), caps.get(1)) {
+            song_name = inner.as_str().trim().to_string();
+            let before = cleaned[..full.start()].trim();
+            let after = cleaned[full.end()..].trim();
 
-        if !after.is_empty() {
-            if let Some(dc) = RE_DASH
-                .get_or_init(|| Regex::new(r"^[-–—~]\s*(.+)$").unwrap())
-                .captures(after)
-            {
-                let cand = dc.get(1).unwrap().as_str().trim();
-                if !possible_tags.iter().any(|t| cand.contains(t)) {
-                    artist_name = cand.to_string();
+            if !after.is_empty() {
+                if let Some(dc) = RE_DASH
+                    .get_or_init(|| Regex::new(r"^[-–—~]\s*(.+)$").unwrap())
+                    .captures(after)
+                {
+                    if let Some(cand_m) = dc.get(1) {
+                        let cand = cand_m.as_str().trim();
+                        if !possible_tags.iter().any(|t| cand.contains(t)) {
+                            artist_name = cand.to_string();
+                        }
+                    }
+                } else if !possible_tags.iter().any(|t| after.contains(t))
+                    && (before.is_empty() || after.chars().count() > 3)
+                {
+                    artist_name = after.to_string();
                 }
-            } else if !possible_tags.iter().any(|t| after.contains(t))
-                && (before.is_empty() || after.chars().count() > 3)
-            {
-                artist_name = after.to_string();
             }
-        }
 
-        if !artist_name.is_empty() && NOISE_WORDS.iter().any(|w| artist_name.contains(w)) {
-            artist_name.clear();
-        }
-        if artist_name.is_empty() && !before.is_empty() {
-            artist_name = before.to_string();
+            if !artist_name.is_empty() && NOISE_WORDS.iter().any(|w| artist_name.contains(w)) {
+                artist_name.clear();
+            }
+            if artist_name.is_empty() && !before.is_empty() {
+                artist_name = before.to_string();
+            }
         }
     }
 
@@ -711,12 +714,12 @@ pub async fn get_track_cover_status(
     let Some((title, cov)) = row else {
         return (StatusCode::NOT_FOUND, Json(json!({"detail": "Not found."}))).into_response();
     };
-    let has_cover = cov.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false);
-    let cover_url = if has_cover {
-        Some(format!("/media/{}", cov.unwrap().trim_start_matches('/')))
-    } else {
-        None
-    };
+    let cover_url = cov
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("/media/{}", s.trim_start_matches('/')));
+    let has_cover = cover_url.is_some();
     Json(json!({
         "track_id": track_id,
         "track_title": title,

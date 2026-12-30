@@ -67,8 +67,8 @@ export async function getStreamUrl(
 
   if (track.is_bilibili) {
     const res = await request.get('/scraper/bili/playurl/', { params: { bvid: track.bvid } })
-    if (res.data.audio_url) {
-      return `${STREAM_BASE_URL}/api/scraper/bili/proxy/?url=${encodeURIComponent(res.data.audio_url)}`
+    if (res.data?.proxy_url) {
+      return `${STREAM_BASE_URL}${res.data.proxy_url}`
     }
     throw new Error('获取B站播放链接失败')
   }

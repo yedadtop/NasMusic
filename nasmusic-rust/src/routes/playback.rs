@@ -104,7 +104,7 @@ impl PlaybackHub {
     }
 
     pub fn subscribe(&self, client_id: &str) -> Result<u64, ()> {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if !g.clients.contains_key(client_id) && g.clients.len() >= MAX_CLIENTS {
             return Err(());
         }
@@ -126,7 +126,7 @@ impl PlaybackHub {
     }
 
     pub fn unsubscribe(&self, conn: u64) {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(cid) = g.conns.remove(&conn) {
             if let Some(cur) = g.clients.get(&cid) {
                 if cur.conn_id == conn {
@@ -156,7 +156,7 @@ impl PlaybackHub {
 
         let mut spawn_timeout: Option<(u64, u64)> = None;
         let snap = {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let old_fp = track_fingerprint(&g.track);
             let old_playing = g.is_playing;
             let keep_timeline = payload
@@ -272,7 +272,7 @@ impl PlaybackHub {
     pub fn mark_ready(&self, client_id: &str, seq: u64) -> Result<Value, &'static str> {
         let mut fired = false;
         let snap = {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if !g.clients.contains_key(client_id) {
                 return Err("客户端未连接");
             }
@@ -294,7 +294,7 @@ impl PlaybackHub {
     fn fire_go_if_preparing(&self, target_seq: u64) {
         let mut fired = false;
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if g.phase == "preparing" && g.prepare_seq == target_seq {
                 Self::transition_to_go_locked(&mut g);
                 fired = true;
@@ -419,10 +419,14 @@ fn format_sse_envelope(kind: &str, snap: &Value) -> String {
         "leader_id": snap["leader_id"],
         "online": snap["online"],
     });
-    let obj = env.as_object_mut().unwrap();
-    if kind != "roster" {
-        obj.insert("seq".to_string(), snap["seq"].clone());
+    if let Some(obj) = env.as_object_mut() {
+        if kind != "roster" {
+            obj.insert("seq".to_string(), snap["seq"].clone());
+        }
     }
+    let Some(obj) = env.as_object_mut() else {
+        return env.to_string();
+    };
     match kind {
         "state" => {
             for k in [

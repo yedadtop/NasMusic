@@ -310,6 +310,116 @@
         </div>
       </section>
 
+      <!-- 数据备份与自动清理 -->
+      <section class="mb-8 bg-white rounded-[20px] p-6 sm:p-8 shadow-[0_2px_20px_rgba(0,0,0,0.04)] border border-gray-100/50 transition-all">
+        <div class="flex items-center justify-between gap-4 mb-3">
+          <div class="flex items-center">
+            <div class="w-10 h-10 bg-[#e8f2ff] text-[#0071e3] rounded-[10px] flex items-center justify-center mr-4 shrink-0">
+              <Icon icon="mdi:database-check" class="w-5 h-5" />
+            </div>
+            <div>
+              <h2 class="text-xl font-semibold tracking-tight">数据备份与自动清理</h2>
+              <p class="text-[13px] text-[#86868b] mt-0.5">SQLite WAL 热备（不中断听歌）与回收站过期清理</p>
+            </div>
+          </div>
+          <el-switch
+            :model-value="backupAutoEnabled"
+            :disabled="savingBackupConfig"
+            @update:model-value="onToggleBackupAuto"
+          />
+        </div>
+
+        <div class="space-y-4 mt-5">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="bg-[#f5f5f7] rounded-[12px] px-4 py-3 flex items-center justify-between gap-2">
+              <span class="text-[13.5px] font-medium text-[#1d1d1f]">保留备份份数</span>
+              <div class="flex items-center gap-1">
+                <button
+                  v-for="n in [3, 7, 14, 30]"
+                  :key="n"
+                  type="button"
+                  :disabled="savingBackupConfig"
+                  @click="updateBackupKeepCount(n)"
+                  class="px-2.5 py-1 rounded-[8px] text-[12px] font-semibold transition cursor-pointer"
+                  :class="backupKeepCount === n
+                    ? 'bg-[#0071e3] text-white'
+                    : 'bg-white text-[#6e6e73] hover:text-[#1d1d1f]'"
+                >
+                  {{ n }}份
+                </button>
+              </div>
+            </div>
+
+            <div class="bg-[#f5f5f7] rounded-[12px] px-4 py-3 flex items-center justify-between gap-2">
+              <span class="text-[13.5px] font-medium text-[#1d1d1f]">回收站清理</span>
+              <div class="flex items-center gap-1 flex-wrap justify-end">
+                <button
+                  v-for="opt in trashRetentionOptions"
+                  :key="opt.value"
+                  type="button"
+                  :disabled="savingBackupConfig"
+                  @click="updateTrashRetention(opt.value)"
+                  class="px-2 py-1 rounded-[8px] text-[12px] font-semibold transition cursor-pointer"
+                  :class="trashRetentionDays === opt.value
+                    ? 'bg-[#0071e3] text-white'
+                    : 'bg-white text-[#6e6e73] hover:text-[#1d1d1f]'"
+                >
+                  {{ opt.label }}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <el-button
+              type="primary"
+              :loading="creatingBackup"
+              @click="triggerBackupNow"
+              class="custom-apple-button"
+            >
+              立即备份
+            </el-button>
+            <span class="text-[12.5px] text-[#86868b] tabular-nums">
+              已保存 {{ backups.length }} 份备份
+            </span>
+          </div>
+
+          <div v-if="backups.length > 0" class="space-y-2 pt-1">
+            <div
+              v-for="item in backups"
+              :key="item.filename"
+              class="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[12px] bg-[#f5f5f7]"
+            >
+              <div class="min-w-0 flex-1">
+                <div class="text-[13.5px] font-medium text-[#1d1d1f] truncate font-mono">{{ item.filename }}</div>
+                <div class="text-[12px] text-[#86868b] mt-0.5 tabular-nums">
+                  {{ formatBackupSize(item.size) }} · {{ formatBackupTime(item.created_at) }}
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  @click="downloadBackupFile(item.filename)"
+                  class="px-3 py-1.5 rounded-[9px] text-[12.5px] font-semibold bg-[#0071e3]/10 text-[#0071e3] hover:bg-[#0071e3] hover:text-white transition cursor-pointer"
+                >
+                  下载
+                </button>
+                <button
+                  type="button"
+                  @click="openDeleteBackupConfirm(item.filename)"
+                  class="px-2.5 py-1.5 rounded-[9px] text-[12.5px] font-semibold bg-[#ff3b30]/10 text-[#ff3b30] hover:bg-[#ff3b30] hover:text-white transition cursor-pointer"
+                >
+                  删除
+                </button>
+              </div>
+            </div>
+          </div>
+          <p v-else class="text-[12.5px] text-[#86868b]">
+            暂无历史备份，点击「立即备份」即可生成第一份 SQLite 热备文件。
+          </p>
+        </div>
+      </section>
+
       <section class="mb-10 bg-white rounded-[20px] p-6 sm:p-8 shadow-[0_2px_20px_rgba(0,0,0,0.04)] border border-gray-100/50">
         <div class="flex items-center justify-between mb-6">
           <div class="flex items-center">
@@ -485,7 +595,7 @@ import { FolderOpened, Loading, CircleCheck, Upload, Close, Lock } from '@elemen
 import { Icon } from '@iconify/vue'
 import AppleToast from '../components/AppleToast.vue'
 import AppleConfirmModal from '../components/AppleConfirmModal.vue'
-import request, { setToken } from '../api'
+import request, { getToken, setToken } from '../api'
 import { useTokenExists } from '../composables/useTokenExists'
 import { useSyncPlayback } from '../composables/useSyncPlayback'
 import { useTheme } from '../composables/useTheme'
@@ -512,6 +622,9 @@ const activeTab = ref(hasToken.value ? 'settings' : 'auth')
 // 无令牌时仅剩「鉴权」选项卡可用；令牌被清除时强制切回鉴权，令牌验证成功后切回设置
 watch(hasToken, (exists) => {
   activeTab.value = exists ? 'settings' : 'auth'
+  if (exists) {
+    fetchBackupInfo()
+  }
 })
 
 const musicPath = ref('')
@@ -744,6 +857,133 @@ const confirmFile = ref(null)
 
 const handleConfirm = async () => {
   showConfirmModal.value = false
+  if (confirmAction.value === 'delete_backup' && confirmFile.value) {
+    await deleteBackupFile(confirmFile.value)
+  }
+  confirmAction.value = null
+  confirmFile.value = null
+}
+
+// ===== 数据备份与回收站保留策略 =====
+const backups = ref([])
+const backupAutoEnabled = ref(true)
+const backupKeepCount = ref(7)
+const trashRetentionDays = ref(30)
+const creatingBackup = ref(false)
+const savingBackupConfig = ref(false)
+const trashRetentionOptions = [
+  { label: '7天', value: 7 },
+  { label: '15天', value: 15 },
+  { label: '30天', value: 30 },
+  { label: '90天', value: 90 },
+  { label: '永不', value: 0 }
+]
+
+const fetchBackupInfo = async () => {
+  if (!hasToken.value) return
+  try {
+    const res = await request.get('/system/backups/')
+    backupAutoEnabled.value = res.data?.auto_enabled !== false
+    backupKeepCount.value = res.data?.keep_count || 7
+    trashRetentionDays.value = res.data?.trash_retention_days ?? 30
+    backups.value = res.data?.backups || []
+  } catch (err) {
+    console.error('获取备份信息失败:', err)
+  }
+}
+
+const triggerBackupNow = async () => {
+  if (creatingBackup.value) return
+  creatingBackup.value = true
+  try {
+    const res = await request.post('/system/backups/')
+    if (Array.isArray(res.data?.backups)) {
+      backups.value = res.data.backups
+    } else {
+      await fetchBackupInfo()
+    }
+    showToast('数据库热备份完成', 'success')
+  } catch (err) {
+    showToast(err?.response?.data?.detail || '备份失败，请稍后重试', 'error')
+  } finally {
+    creatingBackup.value = false
+  }
+}
+
+const saveBackupConfig = async (payload, successMsg) => {
+  savingBackupConfig.value = true
+  try {
+    const res = await request.put('/system/backups/config/', payload)
+    backupAutoEnabled.value = res.data?.auto_enabled !== false
+    backupKeepCount.value = res.data?.keep_count || 7
+    trashRetentionDays.value = res.data?.trash_retention_days ?? 30
+    if (Array.isArray(res.data?.backups)) {
+      backups.value = res.data.backups
+    }
+    showToast(successMsg, 'success')
+  } catch (err) {
+    showToast(err?.response?.data?.detail || '保存配置失败', 'error')
+  } finally {
+    savingBackupConfig.value = false
+  }
+}
+
+const onToggleBackupAuto = (val) => {
+  saveBackupConfig({ auto_enabled: !!val }, val ? '已开启每日自动备份' : '已关闭自动备份')
+}
+
+const updateBackupKeepCount = (n) => {
+  if (backupKeepCount.value === n) return
+  saveBackupConfig({ keep_count: n }, `备份保留份数已设为最近 ${n} 份`)
+}
+
+const updateTrashRetention = (days) => {
+  if (trashRetentionDays.value === days) return
+  saveBackupConfig(
+    { trash_retention_days: days },
+    days === 0 ? '已关闭回收站自动清理' : `回收站将自动清理 ${days} 天前的文件`
+  )
+}
+
+const downloadBackupFile = (filename) => {
+  const token = getToken()
+  const qs = token ? `?token=${encodeURIComponent(token)}` : ''
+  const a = document.createElement('a')
+  a.href = `/api/system/backups/${encodeURIComponent(filename)}/download/${qs}`
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  showToast(`正在下载 ${filename}`, 'success')
+}
+
+const openDeleteBackupConfirm = (filename) => {
+  confirmTitle.value = '删除备份'
+  confirmMessage.value = `确定删除备份文件「${filename}」吗？`
+  confirmConfirmText.value = '删除'
+  confirmAction.value = 'delete_backup'
+  confirmFile.value = filename
+  showConfirmModal.value = true
+}
+
+const deleteBackupFile = async (filename) => {
+  try {
+    await request.delete(`/system/backups/${encodeURIComponent(filename)}/`)
+    backups.value = backups.value.filter((b) => b.filename !== filename)
+    showToast('备份已删除', 'success')
+  } catch (err) {
+    showToast(err?.response?.data?.detail || '删除备份失败', 'error')
+  }
+}
+
+const formatBackupSize = (bytes) => {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`
+}
+
+const formatBackupTime = (iso) => {
+  if (!iso) return ''
+  return iso.replace('T', ' ')
 }
 
 const scanTask = ref({
@@ -857,6 +1097,7 @@ onMounted(async () => {
     console.error('获取配置失败', error)
   }
   fetchStatus()
+  fetchBackupInfo()
 })
 
 onUnmounted(() => {
